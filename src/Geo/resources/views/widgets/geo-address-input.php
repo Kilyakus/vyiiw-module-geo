@@ -53,6 +53,11 @@ $mapStyle = ['height' => (int) ($config['map']['height'] ?? 300) . 'px'];
                     'placeholder' => Yii::t('geo', 'Start typing: city, street, house'),
                     'aria-describedby' => $id . '-hint',
                 ]) ?>
+                <button type="button" class="btn btn-primary" data-role="deep"
+                        title="<?= Html::encode(Yii::t('geo', 'Deep search: local database and OpenStreetMap')) ?>">
+                    <i class="bi bi-search" aria-hidden="true"></i>
+                    <span class="visually-hidden"><?= Yii::t('geo', 'Deep search') ?></span>
+                </button>
                 <button type="button" class="btn btn-outline-secondary" data-role="locate"
                         title="<?= Html::encode(Yii::t('geo', 'Detect my location')) ?>">
                     <i class="bi bi-geo-alt" aria-hidden="true"></i>
@@ -65,7 +70,7 @@ $mapStyle = ['height' => (int) ($config['map']['height'] ?? 300) . 'px'];
                 </button>
             </div>
             <div id="<?= $id ?>-hint" class="form-text">
-                <?= Yii::t('geo', 'Pick a suggestion or fill the lists below — both write the same fields.') ?>
+                <?= Yii::t('geo', 'Start typing to search the local database. Press Enter or the search button for a deeper lookup in OpenStreetMap.') ?>
             </div>
         </div>
 

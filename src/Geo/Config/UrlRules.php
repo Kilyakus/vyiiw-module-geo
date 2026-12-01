@@ -52,6 +52,7 @@ final class UrlRules
             'suggest/nearest' => 'suggest/nearest',
             'suggest/resolve' => 'suggest/resolve',
             'suggest/reverse' => 'suggest/reverse',
+            'suggest/deep' => 'suggest/deep',
             'suggest/<level:[a-z]+>' => 'suggest/index',
             'suggest' => 'suggest/index',
         ];

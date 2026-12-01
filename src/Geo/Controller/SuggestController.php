@@ -246,6 +246,89 @@ class SuggestController extends Controller
     }
 
     /**
+     * Глубокий поиск: своя база + OpenStreetMap одним ответом.
+     *
+     * Обычный ввод текста ищет только в своей базе (быстро, без сети).
+     * Кнопка-лупа в виджете зовёт этот экшен: здесь к локальным
+     * результатам добавляется то, что нашлось в OSM, — и всё возвращается
+     * в одном формате, чтобы странице не приходилось склеивать два ответа.
+     *
+     * Ответ:
+     *
+     *     {
+     *       "results": [ {id, text, hint, latitude, longitude, source} ],
+     *       "local":   [...],
+     *       "external":[...],
+     *       "externalAvailable": bool,
+     *       "query": "..."
+     *     }
+     *
+     * Поле `source` у каждого элемента: `local` или `osm`. Внешние
+     * элементы приходят без id (их ещё нет в базе) — по ним виджет
+     * показывает адрес и координаты, но не даёт выбрать id.
+     *
+     * @return array
+     */
+    public function actionDeep()
+    {
+        $query = trim((string) $this->param('q', ''));
+
+        if (mb_strlen($query) < 2) {
+            return $this->json(['error' => Yii::t('geo', 'Type at least two characters.')], 422);
+        }
+
+        $limit = (int) ($this->param('limit') ?? 10);
+        $limit = max(1, min($limit, 25));
+
+        $local = [];
+        $level = (string) ($this->param('level') ?? 'city');
+
+        // autofill=false: глубокий поиск сам ходит в OSM ниже, не надо
+        // чтобы резолвер делал это же дважды
+        foreach ($this->resolver()->suggest($level, $query, [], [
+            'limit' => $limit,
+            'autofill' => false,
+        ]) as $item) {
+            $item['source'] = 'local';
+            $local[] = $item;
+        }
+
+        $external = [];
+        $available = false;
+
+        $geocoder = Yii::createObject(GeocoderInterface::class);
+        $available = $geocoder->isEnabled();
+
+        if ($available) {
+            foreach ($geocoder->geocode($query, ['limit' => $limit]) as $result) {
+                if (!$result instanceof GeocodeResult) {
+                    continue;
+                }
+
+                $external[] = [
+                    'id' => null,
+                    'text' => $result->toDisplayString(),
+                    'hint' => trim(implode(', ', array_filter([
+                        $result->country ?? null,
+                        $result->region ?? null,
+                    ])), ', ') ?: null,
+                    'latitude' => $result->latitude,
+                    'longitude' => $result->longitude,
+                    'source' => 'osm',
+                ];
+            }
+        }
+
+        return $this->json([
+            'query' => $query,
+            'results' => array_merge($local, $external),
+            'local' => $local,
+            'external' => $external,
+            'externalAvailable' => $available,
+        ]);
+    }
+
+    /**
      * Что находится по координатам.
      *
      * Нужен виджету: кликнули по карте — точка уже стоит, а поля адреса

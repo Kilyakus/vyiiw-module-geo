@@ -35,8 +35,11 @@ class LookupController extends BaseController
      */
     public function actionIndex()
     {
+        $module = Yii::$app->getModule('geo');
+
         return $this->render('index', [
             'cityExample' => City::find()->active()->roots()->ordered()->one(),
+            'geocoderEnabled' => $module !== null && (bool) $module->geocoderEnabled,
         ]);
     }
 
@@ -112,6 +115,9 @@ class LookupController extends BaseController
             $result[] = [
                 'id' => (int) $city->id,
                 'text' => $city->getDisplayName(),
+                // координаты — чтобы страница могла поставить точки на карте
+                'latitude' => $city->latitude !== null ? (float) $city->latitude : null,
+                'longitude' => $city->longitude !== null ? (float) $city->longitude : null,
                 'distance' => round((float) $city->getComputed('distance', 0), 2),
                 'region' => $city->region !== null ? $city->region->getDisplayName() : null,
                 'country' => $city->country !== null ? $city->country->getDisplayName() : null,

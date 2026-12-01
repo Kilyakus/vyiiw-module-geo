@@ -39,17 +39,18 @@ use yii\web\UploadedFile;
 class ImportController extends BaseController
 {
     /**
-     * Страница импорта.
+     * Страница импорта перенесена в Lookup.
      *
-     * @return string
+     * Раньше было две страницы с пересекающимся смыслом: «Import» (строка
+     * адреса + CSV) и «Lookup» (строка + карта). Ввод адреса теперь один —
+     * на странице Lookup. Здесь оставлен редирект, чтобы не ломать
+     * закладки; CSV-загрузка тоже переехала туда.
+     *
+     * @return \yii\web\Response
      */
     public function actionIndex()
     {
-        $geocoder = Yii::createObject(GeocoderInterface::class);
-
-        return $this->render('index', [
-            'geocoderEnabled' => $geocoder->isEnabled(),
-        ]);
+        return $this->redirect(\vyiiw\geo\Helper\GeoUrl::to(['lookup/index']));
     }
 
     /**
@@ -164,9 +165,22 @@ class ImportController extends BaseController
         // Виджет отдаёт поля пачкой: geo-import[city_id], geo-import[latitude]…
         // Плоские имена (city, city_id) тоже принимаем — этим же действием
         // пользуются обычные формы и старый curl-сценарий.
-        $batch = Yii::$app->request->post('geo-import', []);
-        if (!is_array($batch)) {
-            $batch = [];
+        // Виджет отдаёт поля пачкой с любым префиксом: geo-lookup[city_id],
+        // geo-import[city_id], form[city_id]. Поэтому ищем первый массив
+        // в POST, где есть хоть один *_id, а не гадаем имя.
+        $batch = [];
+
+        foreach (Yii::$app->request->post() as $value) {
+            if (!is_array($value)) {
+                continue;
+            }
+
+            foreach ($value as $name => $item) {
+                if (substr((string) $name, -3) === '_id' && $item !== '' && $item !== null) {
+                    $batch = $value;
+                    break 2;
+                }
+            }
         }
 
         $ids = [];

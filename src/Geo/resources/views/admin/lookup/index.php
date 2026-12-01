@@ -1,20 +1,24 @@
 <?php
 
 /*
- * Проверка адресов и координат.
+ * Единый поиск адреса.
  *
- * Раньше это были два независимых блока: строка адреса слева и карта
- * справа. Выбор подсказки двигал карту, но клик по карте не заполнял
- * адрес, а маркер ставился только по кнопке. Теперь оба сценария — одно
- * поле адреса с подсказками и картой (виджет GeoAddressInput):
+ * Одна страница вместо прежних «Lookup» и «Import»: строка адреса с
+ * подсказками, карта и панель «что здесь». Поведение по нажатиям:
  *
- *   • начал печатать → выбрал вариант → маркер встал, карта подвинулась,
- *     каскад заполнился, ниже показано, что именно нашлось в локальной БД;
- *   • кликнул по карте → координаты подставились, маркер встал, модуль
- *     сказал, какой это город (через /geo/admin/lookup/coords).
+ *   • печатаете — через небольшую паузу поиск идёт только по своей базе
+ *     (быстро, без интернета, ничего не пишется);
+ *   • нажали лупу или Enter — тот же запрос уходит глубже: к локальным
+ *     результатам добавляется OpenStreetMap. В подсказках видно, откуда
+ *     запись: «база» или «OSM»;
+ *   • клик по подсказке — карта едет к точке, маркер встаёт, каскад
+ *     заполняется;
+ *   • клик по карте — координаты в полях, маркер, обратный поиск адреса;
+ *   • «Save this address» — сохраняет то, что выбрано, по id из виджета.
  *
  * @var yii\web\View $this
  * @var vyiiw\geo\Model\City|null $cityExample
+ * @var bool $geocoderEnabled
  */
 
 use vyiiw\geo\Widget\GeoAddressInput;
@@ -28,13 +32,19 @@ $this->params['breadcrumbs'][] = $this->title;
 $position = $cityExample !== null && $cityExample->latitude !== null
     ? [(float) $cityExample->latitude, (float) $cityExample->longitude]
     : null;
+
+$csrf = Yii::$app->request->getCsrfToken();
 ?>
 
 <?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
-<p class="text-muted">
-    <?= Yii::t('geo', 'Type an address to see what is already in the database, or click the map to find the nearest city.') ?>
-</p>
+<?php if (!$geocoderEnabled): ?>
+    <div class="alert alert-warning">
+        <?= Yii::t('geo', 'The geocoder is disabled: typing searches the local database only. Set {setting} to true in the module configuration to enable the deep search in OpenStreetMap.', [
+            'setting' => '<code>geocoderEnabled</code>',
+        ]) ?>
+    </div>
+<?php endif; ?>
 
 <div class="row g-3">
 
@@ -43,16 +53,57 @@ $position = $cityExample !== null && $cityExample->latitude !== null
             'namePrefix' => 'geo-lookup',
             'attribute' => null,
             'showMap' => true,
+            // внутри узкой колонки карта идёт над полями
+            'mapLayout' => 'stacked',
+            // карта открывается там, где её оставили (как _gmP/_gmZ в старом виджете)
+            'rememberMapView' => true,
             'values' => $position !== null
                 ? ['latitude' => $position[0], 'longitude' => $position[1]]
                 : [],
             'map' => [
                 'zoom' => 11,
-                'height' => 340,
+                'height' => 360,
                 'center' => $position !== null ? $position : [56.8389, 60.6057],
             ],
             'levels' => ['country', 'region', 'city', 'street', 'house'],
         ]) ?>
+
+        <div class="mt-3">
+            <?= Html::button(Yii::t('geo', 'Save this address'), [
+                'type' => 'button',
+                'class' => 'btn btn-primary',
+                'id' => 'lookup-save',
+            ]) ?>
+            <span class="text-body-secondary small ms-2">
+                <?= Yii::t('geo', 'Coordinates are taken from the map marker.') ?>
+            </span>
+        </div>
+
+        <div id="lookup-save-result" class="mt-3 small"></div>
+
+        <div class="card mt-3">
+            <div class="card-header">
+                <h6 class="card-title m-0"><?= Yii::t('geo', 'Bulk import from a file') ?></h6>
+            </div>
+            <div class="card-body">
+                <p class="text-body-secondary small mb-2">
+                    <?= Yii::t('geo', 'One address per line. Each line is matched against the local database first; unknown addresses go to OpenStreetMap when the geocoder is enabled. If the file has semicolon-separated columns, the first one is treated as the address.') ?>
+                </p>
+                <div class="input-group">
+                    <?= Html::fileInput('file', null, [
+                        'id' => 'lookup-file',
+                        'class' => 'form-control',
+                        'accept' => '.csv,.txt',
+                    ]) ?>
+                    <?= Html::button(Yii::t('geo', 'Upload and import'), [
+                        'type' => 'button',
+                        'class' => 'btn btn-outline-primary',
+                        'id' => 'lookup-upload',
+                    ]) ?>
+                </div>
+                <div id="lookup-file-result" class="mt-2 small"></div>
+            </div>
+        </div>
     </div>
 
     <div class="col-lg-4">
@@ -61,28 +112,8 @@ $position = $cityExample !== null && $cityExample->latitude !== null
                 <h5 class="card-title m-0"><?= Yii::t('geo', 'What is here') ?></h5>
             </div>
             <div class="card-body">
-                <p class="text-muted small mb-3">
-                    <?= Yii::t('geo', 'Click anywhere on the map — the module will report the nearest city and, if the geocoder is enabled, the address from OpenStreetMap.') ?>
-                </p>
 
-                <div class="mb-3">
-                    <label class="form-label small text-muted text-uppercase" for="lookup-address">
-                        <?= Yii::t('geo', 'Address') ?>
-                    </label>
-                    <div class="input-group">
-                        <input type="text" class="form-control" id="lookup-address"
-                               placeholder="<?= Html::encode(Yii::t('geo', 'Yekaterinburg, Lenina 1')) ?>">
-                        <button type="button" class="btn btn-primary" id="lookup-search">
-                            <?= Yii::t('geo', 'Find') ?>
-                        </button>
-                    </div>
-                </div>
-
-                <div id="lookup-result" class="small mb-3"></div>
-
-                <hr class="my-3">
-
-                <div class="input-group input-group-sm mb-2">
+                <div class="input-group input-group-sm mb-3">
                     <?= Html::textInput('lookup-lat', $position !== null ? $position[0] : '', [
                         'id' => 'lookup-lat',
                         'class' => 'form-control',
@@ -102,7 +133,11 @@ $position = $cityExample !== null && $cityExample->latitude !== null
                     ]) ?>
                 </div>
 
-                <div id="lookup-cities" class="small"></div>
+                <div id="lookup-cities" class="small">
+                    <p class="text-body-secondary mb-0">
+                        <?= Yii::t('geo', 'Click anywhere on the map or enter coordinates — the module will report the nearest city.') ?>
+                    </p>
+                </div>
             </div>
         </div>
     </div>
@@ -111,58 +146,63 @@ $position = $cityExample !== null && $cityExample->latitude !== null
 
 <?php
 $urls = Json::encode([
-    'search' => Url::to(['/admin/geo/lookup/search']),
     'coords' => Url::to(['/admin/geo/lookup/coords']),
+    'osm' => Url::to(['/admin/geo/import/osm']),
+    'upload' => Url::to(['/admin/geo/import/upload']),
 ]);
 
 $js = <<<JS
 (function () {
     var urls = {$urls};
+    var csrf = '{$csrf}';
 
     function esc(value) {
         return String(value === null || value === undefined ? '' : value)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    // Виджет инициализируется после DOMContentLoaded и складывает свой
-    // экземпляр в node.__geoAddressInput (см. boot() в geo-address-input.js).
-    // Внутри него карта живёт в .map.
-    function whenMap(callback) {
-        var tries = 0;
-
-        (function poll() {
-            var node = document.querySelector('[data-geo-address-input]');
-            var input = node && node.__geoAddressInput;
-
-            if (input && input.map) {
-                callback(input.map, input);
-                return;
-            }
-
-            if (++tries > 200) return; // ~10 секунд
-            setTimeout(poll, 50);
-        })();
+    function csrfName() {
+        var meta = document.querySelector('meta[name="csrf-param"]');
+        return meta ? meta.getAttribute('content') : '_csrf';
     }
 
+    function view() {
+        var node = document.querySelector('[data-geo-address-input]');
+        return node && node.__geoAddressInput ? node.__geoAddressInput : null;
+    }
+
+    /* что рядом с точкой */
     function findCity(lat, lng) {
         var box = document.getElementById('lookup-cities');
-        box.innerHTML = '…';
+        box.innerHTML = '<span class="text-body-secondary">…</span>';
 
         fetch(urls.coords + '?lat=' + lat + '&lng=' + lng, {credentials: 'same-origin'})
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 var html = '';
 
+                var v = view();
+
+                if (v && v.map && v.map.setNeighbours) {
+                    v.map.setNeighbours((data.cities || []).map(function (city) {
+                        return {
+                            latitude: city.latitude !== undefined ? city.latitude : null,
+                            longitude: city.longitude !== undefined ? city.longitude : null,
+                            text: city.text
+                        };
+                    }).filter(function (c) { return c.latitude !== null; }));
+                }
+
                 if (data.cities && data.cities.length) {
                     html += data.cities.map(function (city) {
                         return '<div class="py-2 border-bottom">' +
                             '<strong>' + esc(city.text) + '</strong> ' +
-                            '<span class="text-muted">' + city.distance + ' km</span>' +
-                            '<div class="small text-muted">' + esc(city.region) + ', ' + esc(city.country) + '</div>' +
+                            '<span class="text-body-secondary">' + city.distance + ' km</span>' +
+                            '<div class="small text-body-secondary">' + esc(city.region) + ', ' + esc(city.country) + '</div>' +
                             '</div>';
                     }).join('');
                 } else {
-                    html += '<div class="text-muted mb-2"><em>' +
+                    html += '<div class="text-body-secondary mb-2"><em>' +
                         (data.externalAvailable
                             ? 'No cities within the radius in the local database.'
                             : 'No cities within the radius. The geocoder is disabled, so there is nothing else to ask.') +
@@ -170,9 +210,9 @@ $js = <<<JS
                 }
 
                 if (data.external) {
-                    html += '<div class="pt-2"><div class="small text-uppercase text-muted mb-1">OpenStreetMap</div>' +
+                    html += '<div class="pt-2"><div class="small text-uppercase text-body-secondary mb-1">OpenStreetMap</div>' +
                         '<strong>' + esc(data.external.displayName) + '</strong>' +
-                        '<div class="small text-muted mt-1">' +
+                        '<div class="small text-body-secondary mt-1">' +
                         [data.external.country, data.external.region, data.external.city, data.external.street, data.external.house]
                             .filter(function (v) { return v; }).map(esc).join(' · ') +
                         '</div></div>';
@@ -183,14 +223,18 @@ $js = <<<JS
             .catch(function () { box.textContent = 'Request failed'; });
     }
 
-    // клик по карте: координаты уже подставлены виджетом (setPosition),
-    // здесь только спрашиваем, что рядом
-    whenMap(function (view) {
-        // onPick виджета уже отработал (setPosition: координаты, маркер,
-        // центр), здесь только спрашиваем, что рядом с точкой
-        var original = view.options.onPick;
+    /* карта: клик по ней виджет обрабатывает сам, здесь — что рядом */
+    function bindMap() {
+        var v = view();
 
-        view.options.onPick = function (lat, lng) {
+        if (!v || !v.map) {
+            setTimeout(bindMap, 100);
+            return;
+        }
+
+        var original = v.map.options.onPick;
+
+        v.map.options.onPick = function (lat, lng) {
             if (typeof original === 'function') original(lat, lng);
 
             document.getElementById('lookup-lat').value = lat.toFixed(7);
@@ -198,47 +242,105 @@ $js = <<<JS
 
             findCity(lat, lng);
         };
-    });
+    }
 
-    document.getElementById('lookup-search').addEventListener('click', function () {
-        var address = document.getElementById('lookup-address').value.trim();
-        var box = document.getElementById('lookup-result');
+    bindMap();
 
-        if (!address) return;
-        box.innerHTML = '…';
-
-        fetch(urls.search + '?address=' + encodeURIComponent(address), {credentials: 'same-origin'})
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                var local = data.local || {};
-                var rows = [];
-
-                ['country', 'region', 'city', 'street', 'house'].forEach(function (level) {
-                    var item = local[level];
-                    rows.push('<tr><th class="pe-3 py-1 text-muted fw-semibold text-start">' +
-                        level + '</th><td class="py-1">' +
-                        (item ? '<span class="text-success">✓ ' + esc(item.text) + '</span>' : '<span class="text-muted">—</span>') +
-                        '</td></tr>');
-                });
-
-                box.innerHTML = '<table class="table table-sm mb-0">' + rows.join('') + '</table>' +
-                    (local.display ? '<p class="mt-2 mb-0 small"><strong>Matched:</strong> ' + esc(local.display) + '</p>' : '');
-            })
-            .catch(function () { box.textContent = 'Request failed'; });
-    });
-
+    /* координаты вручную */
     document.getElementById('lookup-coords').addEventListener('click', function () {
         var lat = parseFloat(document.getElementById('lookup-lat').value);
         var lng = parseFloat(document.getElementById('lookup-lng').value);
 
         if (isNaN(lat) || isNaN(lng)) return;
 
-        whenMap(function (view) {
-            view.setCenter(lat, lng, 12);
-            view.setMarker(lat, lng);
-        });
+        var v = view();
+        if (v && v.map) {
+            v.map.setCenter(lat, lng, 12);
+            v.map.setMarker(lat, lng);
+        }
+        if (v) {
+            v.setPosition(lat, lng);
+        }
 
         findCity(lat, lng);
+    });
+
+    /* пакетная загрузка CSV */
+    document.getElementById('lookup-upload').addEventListener('click', function () {
+        var input = document.getElementById('lookup-file');
+        var box = document.getElementById('lookup-file-result');
+
+        if (!input.files.length) return;
+
+        var form = new FormData();
+        form.append('file', input.files[0]);
+        form.append(csrfName(), csrf);
+        box.textContent = '…';
+
+        fetch(urls.upload, {method: 'POST', body: form, credentials: 'same-origin'})
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.error) {
+                    box.innerHTML = '<span class="text-danger">' + esc(data.error) + '</span>';
+                    return;
+                }
+
+                var stats = data.stats;
+
+                box.innerHTML = '<div><strong>' + stats.imported + '</strong> / ' + stats.lines + ' lines processed</div>' +
+                    '<div class="text-success">' + stats.created + ' new records</div>' +
+                    (stats.errors.length
+                        ? '<div class="mt-2 text-danger">' + stats.errors.map(function (e) {
+                            return 'line ' + e.line + ': ' + esc(e.address);
+                        }).join('<br>') + '</div>'
+                        : '');
+            })
+            .catch(function () { box.textContent = 'Request failed'; });
+    });
+
+    /* сохранение выбранного адреса — по id из виджета, без геокодера */
+    document.getElementById('lookup-save').addEventListener('click', function () {
+        var node = document.querySelector('[data-geo-address-input]');
+        var box = document.getElementById('lookup-save-result');
+
+        if (!node) return;
+
+        var data = new URLSearchParams();
+
+        node.querySelectorAll('select[name], input[type=hidden][name]').forEach(function (field) {
+            if (field.value !== '') data.append(field.name, field.value);
+        });
+
+        var quick = node.querySelector('[data-role="quick-input"]');
+        if (quick && quick.value) data.append('address', quick.value);
+
+        data.append(csrfName(), csrf);
+        box.textContent = '…';
+
+        fetch(urls.osm, {method: 'POST', body: data, credentials: 'same-origin'})
+            .then(function (r) { return r.json(); })
+            .then(function (response) {
+                if (response.error) {
+                    box.innerHTML = '<span class="text-danger">' + esc(response.error) + '</span>';
+                    return;
+                }
+
+                var results = response.results || [];
+
+                if (!results.length) {
+                    box.innerHTML = '<span class="text-body-secondary">Nothing was saved.</span>';
+                    return;
+                }
+
+                box.innerHTML = results.map(function (row) {
+                    var created = row.created && row.created.length
+                        ? '<span class="text-success">+' + row.created.length + ' ' + esc(row.created.join(', ')) + '</span>'
+                        : '<span class="text-body-secondary">already in the database</span>';
+
+                    return '<div class="py-2 border-bottom">' + esc(row.display) + '<br>' + created + '</div>';
+                }).join('');
+            })
+            .catch(function () { box.textContent = 'Request failed'; });
     });
 })();
 JS;

@@ -27,6 +27,7 @@
         resolveUrl: '/geo/resolve',
         nearbyUrl: '/geo/nearby',
         reverseUrl: '/geo/reverse',
+        searchUrl: '/geo/suggest/deep',
         minLength: 2,
         delay: 250,
         limit: 20,
@@ -35,9 +36,13 @@
         messages: {
             empty: 'Ничего не найдено',
             loading: 'Поиск…',
+            deepLoading: 'Ищем в базе и OpenStreetMap…',
+            deepEmptyNoOsm: 'В базе ничего нет. Глубокий поиск выключен: геокодер не настроен.',
             error: 'Ошибка запроса',
             locate: 'Определить местоположение',
-            clear: 'Очистить'
+            clear: 'Очистить',
+            sourceLocal: 'база',
+            sourceOsm: 'OSM'
         }
     };
 
@@ -59,6 +64,19 @@
         if (className) node.className = className;
         if (parent) parent.appendChild(node);
         return node;
+    }
+
+    /* Куки для памяти карты: в старом виджете это были _gmP/_gmZ. */
+    function readCookie(name) {
+        var parts = ('; ' + document.cookie).split('; ' + name + '=');
+
+        return parts.length === 2 ? decodeURIComponent(parts[1].split(';')[0]) : '';
+    }
+
+    function writeCookie(name, value) {
+        // сутки, как и в старом виджете; path=/ обязателен для админки
+        document.cookie = name + '=' + encodeURIComponent(value)
+            + '; path=/; max-age=86400; SameSite=Lax';
     }
 
     function debounce(fn, delay) {
@@ -104,6 +122,24 @@
 
         this.build();
         this.bind();
+
+        // карта открывается там, где её оставили (как _gmP/_gmZ раньше)
+        if (this.options.remember) {
+            var savedCenter = readCookie('_geoMapP');
+            var savedZoom = readCookie('_geoMapZ');
+
+            if (savedCenter) {
+                var parts = savedCenter.split(',');
+                if (parts.length === 2 && !isNaN(parseFloat(parts[0])) && !isNaN(parseFloat(parts[1]))) {
+                    this.center = [parseFloat(parts[0]), parseFloat(parts[1])];
+                }
+            }
+
+            if (savedZoom && !isNaN(parseInt(savedZoom, 10))) {
+                this.zoom = Math.max(2, Math.min(19, parseInt(savedZoom, 10)));
+            }
+        }
+
         this.render();
     }
 
@@ -275,17 +311,88 @@
         this.center = [next.lat, next.lng];
         void size;
         this.render();
+        this.rememberView();
     };
 
     MapView.prototype.setZoom = function (zoom) {
         this.zoom = Math.max(2, Math.min(19, zoom));
         this.render();
+        this.rememberView();
     };
 
     MapView.prototype.setCenter = function (lat, lng, zoom) {
         this.center = [parseFloat(lat), parseFloat(lng)];
         if (zoom) this.zoom = Math.max(2, Math.min(19, zoom));
         this.render();
+        this.rememberView();
+    };
+
+    /**
+     * Запомнить текущее положение карты.
+     *
+     * Вызывается только из действий пользователя, а не из render():
+     * иначе восстановление перезаписывало бы сохранённое значение тем,
+     * что прочитали в конструкторе.
+     */
+    MapView.prototype.rememberView = function () {
+        if (!this.options.remember) return;
+
+        writeCookie('_geoMapP', this.center[0] + ',' + this.center[1]);
+        writeCookie('_geoMapZ', String(this.zoom));
+    };
+
+    /**
+     * Показать соседние объекты вокруг точки (как nearbyCities в старом
+     * виджете). Основной маркер остаётся синим, соседние — серые и меньше.
+     *
+     * @param {Array} items [{latitude, longitude, text}]
+     */
+    MapView.prototype.setNeighbours = function (items) {
+        var self = this;
+
+        this.clearNeighbours();
+
+        if (!items || !items.length) return;
+
+        if (!this.neighbourLayer) {
+            this.neighbourLayer = el('div', 'position-absolute top-0 start-0 w-100 h-100', this.container);
+        }
+
+        this.neighbours = [];
+
+        items.forEach(function (item) {
+            if (item.latitude === null || item.longitude === null) return;
+
+            var dot = el('div', 'geo-map-neighbour position-absolute', self.neighbourLayer);
+            dot.title = item.text || '';
+
+            var entry = { el: dot, lat: parseFloat(item.latitude), lng: parseFloat(item.longitude) };
+            self.neighbours.push(entry);
+        });
+
+        this.placeNeighbours();
+    };
+
+    MapView.prototype.clearNeighbours = function () {
+        if (this.neighbourLayer) {
+            this.neighbourLayer.innerHTML = '';
+        }
+
+        this.neighbours = [];
+    };
+
+    MapView.prototype.placeNeighbours = function () {
+        if (!this.neighbours || !this.neighbours.length) return;
+
+        var size = this.size();
+        var centerPoint = this.project(this.center[0], this.center[1], this.zoom);
+
+        this.neighbours.forEach(function (item) {
+            var point = this.project(item.lat, item.lng, this.zoom);
+
+            item.el.style.left = (size.width / 2 + point.x - centerPoint.x) + 'px';
+            item.el.style.top = (size.height / 2 + point.y - centerPoint.y) + 'px';
+        }, this);
     };
 
     MapView.prototype.setMarker = function (lat, lng) {
@@ -344,6 +451,7 @@
         this.quick = this.element.querySelector('[data-role="quick"]');
         this.quickInput = this.element.querySelector('[data-role="quick-input"]');
         this.cascade = this.element.querySelector('[data-role="cascade"]');
+        this.buttonDeep = this.element.querySelector('[data-role="deep"]');
         this.buttonLocate = this.element.querySelector('[data-role="locate"]');
         this.buttonClear = this.element.querySelector('[data-role="clear"]');
         this.mapBox = this.element.querySelector('[data-role="map"]');
@@ -372,7 +480,8 @@
         this.quickInput.addEventListener('keydown', function (event) {
             if (event.key === 'Enter') {
                 event.preventDefault();
-                self.resolveQuick();
+                // Enter — сознательное действие, как и лупа: ищем глубже
+                self.searchDeep();
             }
             if (event.key === 'Escape') {
                 self.hideSuggest();
@@ -390,6 +499,12 @@
             if (self.suggestBox.contains(event.target) || self.quickInput.contains(event.target)) return;
             self.hideSuggest();
         });
+
+        if (this.buttonDeep) {
+            this.buttonDeep.addEventListener('click', function () {
+                self.searchDeep();
+            });
+        }
 
         if (this.buttonLocate) {
             this.buttonLocate.addEventListener('click', function () {
@@ -413,6 +528,7 @@
 
         if (this.mapBox && this.options.map) {
             this.map = new MapView(this.mapBox, assign({}, this.options.map, {
+                remember: !!this.options.rememberMapView,
                 onPick: function (lat, lng) {
                     self.setPosition(lat, lng, true);
                 }
@@ -485,7 +601,7 @@
         });
     };
 
-    GeoAddressInput.prototype.showSuggest = function (message, results, level) {
+    GeoAddressInput.prototype.showSuggest = function (message, results, level, deep) {
         var self = this;
 
         if (!this.suggestBox) {
@@ -507,12 +623,25 @@
             var row = el('button', 'list-group-item list-group-item-action d-flex justify-content-between align-items-baseline gap-3 text-start', self.suggestBox);
             row.type = 'button';
 
-            var text = el('span', '', row);
-            text.textContent = item.text;
+            var label = el('span', '', row);
+            label.textContent = item.text;
+
+            var meta = el('span', 'small text-body-secondary flex-shrink-0 d-inline-flex align-items-center gap-2', row);
 
             if (item.hint) {
-                var extra = el('span', 'small text-body-secondary flex-shrink-0', row);
+                var extra = el('span', '', meta);
                 extra.textContent = item.hint;
+            }
+
+            // откуда пришла запись: сразу видно, что из OSM её ещё нет в базе
+            if (deep && item.source) {
+                var badge = el('span', 'badge', meta);
+                badge.className = 'badge ' + (item.source === 'osm'
+                    ? 'text-bg-warning'
+                    : 'text-bg-success');
+                badge.textContent = item.source === 'osm'
+                    ? self.options.messages.sourceOsm
+                    : self.options.messages.sourceLocal;
             }
 
             row.addEventListener('mousedown', function (event) {
@@ -533,6 +662,25 @@
 
     GeoAddressInput.prototype.choose = function (level, item) {
         this.lockSync = true;
+
+        // Запись из OpenStreetMap: id нет, каскад заполнять нечем.
+        // Ставим точку, показываем адрес в строке поиска и уходим —
+        // иначе setValue() упал бы на пустом id.
+        if (item.source === 'osm' || item.id === null || item.id === undefined) {
+            if (item.latitude !== null && item.latitude !== undefined) {
+                this.setPosition(item.latitude, item.longitude);
+                if (this.map) {
+                    this.map.setCenter(item.latitude, item.longitude, 15);
+                }
+            }
+
+            this.quickInput.value = item.text;
+            this.lockSync = false;
+            this.refreshLabels();
+            this.notify();
+
+            return;
+        }
 
         // Страна и регион приходят вместе с городом: иначе после выбора
         // подсказки каскад оставался бы с пустыми верхними уровнями,
@@ -710,6 +858,72 @@
     };
 
     /* -------------------------- разбор строки ----------------------- */
+
+    /**
+     * Глубокий поиск: своя база + OpenStreetMap.
+     *
+     * Обычный ввод ищет только в базе модуля — быстро и без интернета.
+     * Лупа и Enter означают «в базе мало, посмотри шире»: тот же запрос
+     * уходит в /geo/suggest/deep, где к локальным результатам добавляются
+     * найденные в OSM. Внешние записи приходят без id — по ним ставится
+     * маркер и заполняется строка адреса, но выбрать их как запись базы
+     * нельзя.
+     */
+    GeoAddressInput.prototype.searchDeep = function () {
+        var self = this;
+        var query = this.quickInput.value.trim();
+
+        if (query.length < this.options.minLength) {
+            this.hideSuggest();
+            return;
+        }
+
+        var params = { q: query, level: this.guessLevel(), limit: this.options.limit };
+
+        if (this.selected.country) params.country = this.selected.country;
+        if (this.selected.region) params.region = this.selected.region;
+        if (this.selected.city) params.city = this.selected.city;
+
+        var url = this.options.searchUrl || (this.options.suggestUrl + '/deep');
+
+        this.showSuggest(this.options.messages.deepLoading, []);
+
+        fetch(url + '?' + encode(params), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            var results = (data && data.results) || [];
+
+            if (!results.length) {
+                self.showSuggest(
+                    data && data.externalAvailable === false
+                        ? self.options.messages.deepEmptyNoOsm
+                        : self.options.messages.empty,
+                    []
+                );
+                return;
+            }
+
+            self.showSuggest(null, results, self.guessLevel(), true);
+        }).catch(function () {
+            self.showSuggest(self.options.messages.error, []);
+        });
+    };
+
+    /**
+     * Уровень поиска по текущему состоянию каскада.
+     *
+     * @return string
+     */
+    GeoAddressInput.prototype.guessLevel = function () {
+        if (this.selected.street) return 'house';
+        if (this.selected.city) return 'street';
+        if (this.selected.region) return 'city';
+
+        return 'city';
+    };
 
     GeoAddressInput.prototype.resolveQuick = function () {
         var self = this;

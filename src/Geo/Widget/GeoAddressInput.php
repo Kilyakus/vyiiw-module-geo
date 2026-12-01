@@ -92,6 +92,28 @@ class GeoAddressInput extends Widget
     public $mapLayout = 'side';
 
     /**
+     * Адрес глубокого поиска (кнопка-лупа).
+     *
+     * Пусто — берётся штатный `/geo/suggest/deep`. Странице админки не
+     * нужно ничего указывать: виджет сам знает, куда идти.
+     *
+     * @var string|null
+     */
+    public $searchUrl;
+
+    /**
+     * Запоминать положение карты между заходами.
+     *
+     * Взято из старого `kilyakus/widget-maps`: там центр и зум писались в
+     * куки `_gmP`/`_gmZ`, и карта открывалась там, где её оставили. Здесь
+     * то же самое, но имена свои (`_geoMapP`, `_geoMapZ`) и запись только
+     * при действиях пользователя.
+     *
+     * @var bool
+     */
+    public $rememberMapView = false;
+
+    /**
      * Какие уровни показывать.
      *
      * @var string[]
@@ -185,6 +207,8 @@ class GeoAddressInput extends Widget
             'resolveUrl' => Url::to(['/geo/suggest/resolve']),
             'nearbyUrl' => Url::to(['/geo/suggest/nearby']),
             'reverseUrl' => Url::to(['/geo/suggest/reverse']),
+            'searchUrl' => $this->searchUrl !== null ? $this->searchUrl : Url::to(['/geo/suggest/deep']),
+            'rememberMapView' => (bool) $this->rememberMapView,
             'minLength' => $module !== null ? (int) $module->minQueryLength : 2,
             'limit' => $module !== null ? (int) $module->suggestLimit : 20,
             'language' => $module !== null ? (string) $module->geocoderLanguage : 'ru',
@@ -193,9 +217,13 @@ class GeoAddressInput extends Widget
             'messages' => [
                 'empty' => Yii::t('geo', 'Nothing found'),
                 'loading' => Yii::t('geo', 'Searching…'),
+                'deepLoading' => Yii::t('geo', 'Searching the database and OpenStreetMap…'),
+                'deepEmptyNoOsm' => Yii::t('geo', 'Nothing in the database. The deep search is off: the geocoder is not configured.'),
                 'error' => Yii::t('geo', 'Request failed'),
                 'locate' => Yii::t('geo', 'Detect my location'),
                 'clear' => Yii::t('geo', 'Clear'),
+                'sourceLocal' => Yii::t('geo', 'database'),
+                'sourceOsm' => Yii::t('geo', 'OSM'),
             ],
             // значения для шаблона — не уходят в JS-конфиг
             '_label' => $this->resolveLabel($values),

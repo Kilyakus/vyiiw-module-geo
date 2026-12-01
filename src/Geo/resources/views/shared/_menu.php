@@ -50,15 +50,13 @@ $items = [
         'url' => GeoUrl::to(['house/index']),
         'active' => $current === 'house',
     ],
-    [
-        'label' => Yii::t('geo', 'Import'),
-        'url' => GeoUrl::to(['import/index']),
-        'active' => $current === 'import',
-    ],
+    // Было две страницы — «Import» и «Lookup». Теперь одна: ввод адреса
+    // ищет по базе, лупа дотягивает OpenStreetMap, сохранить можно там же.
+    // Старый маршрут /admin/geo/import оставлен как алиас (см. ImportController).
     [
         'label' => Yii::t('geo', 'Lookup'),
         'url' => GeoUrl::to(['lookup/index']),
-        'active' => $current === 'lookup',
+        'active' => $current === 'lookup' || $current === 'import',
     ],
 ];
 
