@@ -26,6 +26,7 @@
         suggestUrl: '/geo/suggest',
         resolveUrl: '/geo/resolve',
         nearbyUrl: '/geo/nearby',
+        reverseUrl: '/geo/reverse',
         minLength: 2,
         delay: 250,
         limit: 20,
@@ -560,9 +561,14 @@
             this.loadOptions('house', { street: item.id });
         }
 
-        if (item.latitude !== null && item.latitude !== undefined && this.map) {
-            this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
-            this.map.setMarker(item.latitude, item.longitude);
+        // Координаты выбранного места пишем через setPosition, а не дёргаем
+        // карту напрямую: иначе маркер вставал, а <input name="...latitude">
+        // оставался пустым, и форма сохранялась без точки на карте.
+        if (item.latitude !== null && item.latitude !== undefined) {
+            this.setPosition(item.latitude, item.longitude);
+            if (this.map) {
+                this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
+            }
         }
 
         this.quickInput.value = this.composeLabel();
@@ -773,7 +779,66 @@
 
         if (userPick) {
             this.locateByCoordinates(lat, lng);
+            this.reverseGeocode(lat, lng);
         }
+    };
+
+    /**
+     * Клик по карте: спрашиваем, что это за место, и заполняем строку
+     * адреса. Раньше при клике появлялись только координаты — приходилось
+     * вручную искать тот же адрес в подсказках.
+     */
+    GeoAddressInput.prototype.reverseGeocode = function (lat, lng) {
+        var self = this;
+
+        if (!this.options.reverseUrl) return;
+
+        fetch(this.options.reverseUrl + '?' + encode({ lat: lat, lng: lng }), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            if (!data) return;
+
+            var hint = self.element.querySelector('[data-role="position-hint"]');
+
+            if (data.city) {
+                // город есть в нашей базе — подставляем его в каскад,
+                // чтобы форма знала city_id
+                self.setValue('city', data.city.id, data.city.text);
+
+                if (data.city.region) {
+                    self.loadOptions('region', {});
+                }
+
+                self.quickInput.value = self.composeLabel();
+                self.refreshLabels();
+                self.notify();
+
+                if (hint) {
+                    hint.textContent = data.city.text +
+                        (data.city.distance !== undefined ? ' · ' + data.city.distance + ' km' : '');
+                }
+
+                return;
+            }
+
+            // города нет — показываем адрес из OpenStreetMap как подсказку
+            if (data.address) {
+                var label = data.address.displayName || '';
+
+                if (label !== '') {
+                    self.quickInput.value = label;
+                }
+
+                if (hint) {
+                    hint.textContent = label;
+                }
+            } else if (hint) {
+                hint.textContent = '';
+            }
+        }).catch(function () {});
     };
 
     GeoAddressInput.prototype.locateByCoordinates = function (lat, lng) {

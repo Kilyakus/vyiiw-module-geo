@@ -118,11 +118,29 @@ class LookupController extends BaseController
             ];
         }
 
+        // Локальная база — единственный быстрый источник, но она знает только
+        // те города, что уже заведены. Если рядом с точкой в ней пусто,
+        // спрашиваем геокодер (Nominatim) — он скажет, что это вообще за место.
+        // Нужен geocoderEnabled + geocoderEmail; без них обратный поиск просто
+        // пропускается, ошибки нет.
+        $external = null;
+        $geocoder = Yii::createObject(GeocoderInterface::class);
+
+        if ($geocoder->isEnabled()) {
+            $found = $geocoder->reverse((float) $lat, (float) $lng);
+
+            if ($found instanceof GeocodeResult) {
+                $external = $found->toArray();
+            }
+        }
+
         return $this->json([
             'latitude' => (float) $lat,
             'longitude' => (float) $lng,
             'radius' => $radius,
             'cities' => $result,
+            'external' => $external,
+            'externalAvailable' => $geocoder->isEnabled(),
         ]);
     }
 

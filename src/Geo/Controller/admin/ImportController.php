@@ -13,7 +13,13 @@ namespace vyiiw\geo\Controller\admin;
 
 use vyiiw\geo\Contract\GeocoderInterface;
 use vyiiw\geo\Controller\BaseController;
+use vyiiw\geo\Model\City;
+use vyiiw\geo\Model\Country;
+use vyiiw\geo\Model\House;
+use vyiiw\geo\Model\Region;
+use vyiiw\geo\Model\Street;
 use vyiiw\geo\Service\AddressImporter;
+use vyiiw\geo\Service\LocalityResolver;
 use Yii;
 use yii\helpers\Json;
 use yii\web\UploadedFile;
@@ -51,12 +57,136 @@ class ImportController extends BaseController
      *
      * @return array
      */
+    /**
+     * @return LocalityResolver
+     */
+    protected function resolver()
+    {
+        return Yii::createObject(LocalityResolver::class);
+    }
+
+    /**
+     * Сохранить адрес, который администратор уже выбрал в виджете.
+     *
+     * Никакого геокодирования: id пришли из подсказок модуля, записи уже
+     * есть в базе. Метод только проверяет, что они существуют, и отвечает
+     * тем же форматом, что и OSM-импорт, — страница не различает источник.
+     *
+     * @param array  $ids     id по уровням: country, region, city, street, house
+     * @param string $address подпись адреса для ответа
+     *
+     * @return array
+     */
+    protected function saveFromIds(array $ids, string $address)
+    {
+        $classes = [
+            'country' => Country::class,
+            'region' => Region::class,
+            'city' => City::class,
+            'street' => Street::class,
+            'house' => House::class,
+        ];
+
+        $labels = [
+            'country' => Yii::t('geo', 'Country'),
+            'region' => Yii::t('geo', 'Region'),
+            'city' => Yii::t('geo', 'City'),
+            'street' => Yii::t('geo', 'Street'),
+            'house' => Yii::t('geo', 'House'),
+        ];
+
+        $found = [];
+        $missing = [];
+
+        foreach ($ids as $level => $id) {
+            $class = $classes[$level];
+            $model = $class::findOne($id);
+
+            if ($model === null) {
+                $missing[] = $labels[$level];
+                continue;
+            }
+
+            $found[$level] = $model;
+        }
+
+        if ($missing !== []) {
+            return $this->json([
+                'error' => Yii::t('geo', 'Some of the selected records no longer exist: {levels}.', [
+                    'levels' => implode(', ', $missing),
+                ]),
+                'missing' => $missing,
+            ], 422);
+        }
+
+        $deepest = null;
+
+        foreach (['house', 'street', 'city', 'region', 'country'] as $level) {
+            if (isset($found[$level])) {
+                $deepest = $found[$level];
+                break;
+            }
+        }
+
+        $ids = [];
+
+        foreach ($found as $level => $model) {
+            $ids[$level] = (int) $model->getPrimaryKey();
+        }
+
+        $display = $deepest !== null ? $deepest->getDisplayName() : $address;
+
+        $result = [
+            'display' => $display,
+            'created' => [],
+            'ids' => $ids,
+            'latitude' => $deepest !== null ? $deepest->latitude : null,
+            'longitude' => $deepest !== null ? $deepest->longitude : null,
+        ];
+
+        $result['results'] = [$result];
+
+        return $this->json($result);
+    }
+
     public function actionOsm()
     {
         $address = trim((string) Yii::$app->request->post('address', ''));
 
         if ($address === '') {
             return $this->json(['error' => Yii::t('geo', 'Address is required.')], 422);
+        }
+
+        // Адрес мог быть выбран из нашей же базы в виджете — тогда все
+        // id уже известны и геокодер не нужен вовсе. Это главный сценарий
+        // кнопки «Save this address»: администратор нашёл город подсказкой,
+        // а не заставил модуль заново ходить в Nominatim.
+        // Виджет отдаёт поля пачкой: geo-import[city_id], geo-import[latitude]…
+        // Плоские имена (city, city_id) тоже принимаем — этим же действием
+        // пользуются обычные формы и старый curl-сценарий.
+        $batch = Yii::$app->request->post('geo-import', []);
+        if (!is_array($batch)) {
+            $batch = [];
+        }
+
+        $ids = [];
+
+        foreach (['country', 'region', 'city', 'street', 'house'] as $level) {
+            $value = Yii::$app->request->post($level);
+
+            if (($value === null || $value === '') && isset($batch[$level . '_id'])) {
+                $value = $batch[$level . '_id'];
+            }
+
+            if ($value !== null && $value !== '' && (int) $value > 0) {
+                $ids[$level] = (int) $value;
+            }
+        }
+
+        $preview = (string) Yii::$app->request->post('save', '1') === '0';
+
+        if ($ids !== [] && !$preview) {
+            return $this->saveFromIds($ids, $address);
         }
 
         $geocoder = Yii::createObject(GeocoderInterface::class);
@@ -69,6 +199,24 @@ class ImportController extends BaseController
 
         if ($results === []) {
             return $this->json(['error' => Yii::t('geo', 'Nothing found.'), 'results' => []], 404);
+        }
+
+        // save=0 — только показать, что нашлось, ничего не записывая.
+        // Нужно кнопке «Find in OpenStreetMap» в импорте: администратор
+        // сначала смотрит результат, и лишь потом сохраняет через виджет.
+        if ((string) Yii::$app->request->post('save', '1') === '0') {
+            $preview = [];
+
+            foreach ($results as $result) {
+                $preview[] = [
+                    'display' => $result->toDisplayString(),
+                    'latitude' => $result->latitude,
+                    'longitude' => $result->longitude,
+                    'created' => [],
+                ];
+            }
+
+            return $this->json(['results' => $preview]);
         }
 
         /** @var AddressImporter $importer */
@@ -104,11 +252,11 @@ class ImportController extends BaseController
      */
     public function actionUpload()
     {
+        // Геокодер здесь больше не обязателен: сначала пробуем разобрать
+        // строку по своей базе (LocalityResolver), и только если не вышло —
+        // идём в OpenStreetMap (и только когда он включён).
         $geocoder = Yii::createObject(GeocoderInterface::class);
-
-        if (!$geocoder->isEnabled()) {
-            return $this->json(['error' => Yii::t('geo', 'The geocoder is disabled in the module settings.')], 403);
-        }
+        $resolver = $this->resolver();
 
         $file = UploadedFile::getInstanceByName('file');
 
@@ -126,7 +274,13 @@ class ImportController extends BaseController
         $content = preg_replace('/^\xEF\xBB\xBF/', '', $content);
 
         $lines = preg_split('/\r\n|\r|\n/', $content);
-        $delimiter = strpos((string) $lines[0], ';') !== false ? ';' : ',';
+
+        // Раньше здесь бралась только первая колонка: файл с адресом
+        // «Россия, Свердловская область, Екатеринбург» превращался в
+        // «Россия» и, естественно, не находился. Теперь запятая — такой же
+        // разделитель частей адреса, как и пробел, и строка идёт целиком.
+        // Точка с запятой по-прежнему отделяет колонки, если файл выгружен
+        // из таблицы: там первая колонка — адрес.
 
         $importer = Yii::createObject(AddressImporter::class);
         $stats = ['lines' => 0, 'imported' => 0, 'created' => 0, 'errors' => []];
@@ -140,9 +294,31 @@ class ImportController extends BaseController
 
             $stats['lines']++;
 
-            $address = trim(strtok($line, $delimiter));
+            $address = $line;
+
+            if (strpos($line, ';') !== false) {
+                $address = trim(strtok($line, ';'));
+            }
 
             if ($address === '') {
+                continue;
+            }
+
+            $resolved = $resolver->resolve($address, ['autofill' => false]);
+
+            if (($resolved['city'] ?? null) !== null) {
+                // адрес уже есть в базе — ничего не пишем, просто считаем
+                $stats['imported']++;
+                $stats['local'] = ($stats['local'] ?? 0) + 1;
+                continue;
+            }
+
+            if (!$geocoder->isEnabled()) {
+                $stats['errors'][] = [
+                    'line' => $index + 1,
+                    'address' => $address,
+                    'error' => Yii::t('geo', 'Not found in the local database, and the geocoder is disabled.'),
+                ];
                 continue;
             }
 
@@ -154,13 +330,12 @@ class ImportController extends BaseController
             }
 
             $imported = $importer->import($results[0]);
+            $stats['imported']++;
 
-            if ($imported['created'] === []) {
-                $stats['imported']++;
-            } else {
-                $stats['imported']++;
+            if ($imported['created'] !== []) {
                 $stats['created'] += count($imported['created']);
             }
+            $stats['osm'] = ($stats['osm'] ?? 0) + 1;
         }
 
         return $this->json(['stats' => $stats]);

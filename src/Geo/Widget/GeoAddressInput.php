@@ -79,6 +79,19 @@ class GeoAddressInput extends Widget
     public $showMap = true;
 
     /**
+     * Как расположить карту относительно полей.
+     *
+     *  - `side`    — карта второй колонкой справа (по умолчанию: виджет
+     *                на всю ширину контента);
+     *  - `stacked` — карта отдельной строкой над полями. Нужно, когда
+     *                виджет стоит внутри narrow-колонки админки и вторая
+     *                колонка налезала бы на селекты.
+     *
+     * @var string
+     */
+    public $mapLayout = 'side';
+
+    /**
      * Какие уровни показывать.
      *
      * @var string[]
@@ -171,6 +184,7 @@ class GeoAddressInput extends Widget
             'suggestUrl' => Url::to(['/geo/suggest/index']),
             'resolveUrl' => Url::to(['/geo/suggest/resolve']),
             'nearbyUrl' => Url::to(['/geo/suggest/nearby']),
+            'reverseUrl' => Url::to(['/geo/suggest/reverse']),
             'minLength' => $module !== null ? (int) $module->minQueryLength : 2,
             'limit' => $module !== null ? (int) $module->suggestLimit : 20,
             'language' => $module !== null ? (string) $module->geocoderLanguage : 'ru',
@@ -195,6 +209,7 @@ class GeoAddressInput extends Widget
             'values' => $values,
             'position' => $position,
             'showMap' => $config['map'] !== false,
+            'mapLayout' => $this->mapLayout === 'stacked' ? 'stacked' : 'side',
         ]);
     }
 

@@ -309,6 +309,36 @@
 
 /* ---------- адаптив ---------- */
 
+/* Карта сверху, поля снизу.
+
+   Базовый случай — виджет на всю ширину страницы: две колонки, карта
+   справа. Но в админке он живёт внутри .col-lg-8, и вторая колонка
+   уезжала под поля, налезая на селекты. Специфичность выше, чем у
+   .geo-address--with-map*, поэтому правила из основного блока ниже
+   не перебивают это расположение. */
+.geo-address.geo-address--with-map.geo-address--stacked {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.geo-address.geo-address--with-map.geo-address--stacked .geo-quick {
+    grid-row: 1;
+    grid-column: 1;
+}
+
+.geo-address.geo-address--with-map.geo-address--stacked .geo-map-wrap {
+    grid-row: 2;
+    grid-column: 1;
+}
+
+.geo-address.geo-address--with-map.geo-address--stacked .geo-cascade {
+    grid-row: 3;
+    grid-column: 1;
+}
+
+.geo-address.geo-address--with-map.geo-address--stacked .geo-map {
+    height: 300px;
+}
+
 @media (min-width: 760px) {
     .geo-address--with-map {
         grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);

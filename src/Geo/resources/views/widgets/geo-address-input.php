@@ -19,7 +19,9 @@ $hasMap = $showMap && isset($config['map']) && $config['map'] !== false;
 
 $wrapperOptions = [
     'id' => $id,
-    'class' => 'geo-address' . ($hasMap ? ' geo-address--with-map' : ''),
+    'class' => 'geo-address'
+        . ($hasMap ? ' geo-address--with-map' : '')
+        . ($hasMap && ($mapLayout ?? 'side') === 'stacked' ? ' geo-address--stacked' : ''),
     'data' => [
         'geo-address-input' => true,
         'config' => Json::encode($config),

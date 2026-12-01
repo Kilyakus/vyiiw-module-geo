@@ -11,6 +11,9 @@
 
 namespace vyiiw\geo\Controller;
 
+use vyiiw\geo\Contract\GeocoderInterface;
+use vyiiw\geo\Dto\GeocodeResult;
+use vyiiw\geo\Model\City;
 use vyiiw\geo\Service\LocalityResolver;
 use Yii;
 use yii\base\InvalidConfigException;
@@ -240,6 +243,74 @@ class SuggestController extends Controller
         }
 
         return $this->json(['results' => $results]);
+    }
+
+    /**
+     * Что находится по координатам.
+     *
+     * Нужен виджету: кликнули по карте — точка уже стоит, а поля адреса
+     * ещё пустые. Здесь мы отвечаем на «а что это за место»:
+     *
+     *   1) сначала ищем город в своей БД (быстро, без интернета);
+     *   2) если рядом никого и геокодер включён — спрашиваем OSM и
+     *      возвращаем распознанный адрес, ничего не записывая.
+     *
+     * Ответ: { city: {...}|null, address: {...}|null, source: 'local'|'osm'|null }
+     *
+     * @return array
+     */
+    public function actionReverse()
+    {
+        $lat = $this->param('lat');
+        $lng = $this->param('lng');
+
+        if (!is_numeric($lat) || !is_numeric($lng)) {
+            return $this->json(['error' => Yii::t('geo', 'Coordinates are required.')], 422);
+        }
+
+        $lat = (float) $lat;
+        $lng = (float) $lng;
+
+        $radius = (int) ($this->param('radius') ?? 50);
+
+        $city = City::find()
+            ->active()
+            ->roots()
+            ->nearby($lat, $lng, $radius, 1)
+            ->one();
+
+        $response = [
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'city' => $city !== null ? [
+                'id' => (int) $city->id,
+                'text' => $city->getDisplayName(),
+                'latitude' => (float) $city->latitude,
+                'longitude' => (float) $city->longitude,
+                'distance' => round((float) $city->getComputed('distance', 0), 2),
+                'region' => $city->region !== null ? $city->region->getDisplayName() : null,
+                'country' => $city->country !== null ? $city->country->getDisplayName() : null,
+            ] : null,
+            'address' => null,
+            'source' => $city !== null ? 'local' : null,
+        ];
+
+        if ($city !== null) {
+            return $this->json($response);
+        }
+
+        $geocoder = Yii::createObject(GeocoderInterface::class);
+
+        if ($geocoder->isEnabled()) {
+            $found = $geocoder->reverse($lat, $lng);
+
+            if ($found instanceof GeocodeResult) {
+                $response['address'] = $found->toArray();
+                $response['source'] = 'osm';
+            }
+        }
+
+        return $this->json($response);
     }
 
     /**
