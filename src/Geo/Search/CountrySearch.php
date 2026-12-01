@@ -27,6 +27,9 @@ class CountrySearch extends BaseSearch
     /** @var mixed */
     public $name_en;
 
+    /** @var mixed */
+    public $is_active;
+
     /**
      * {@inheritdoc}
      */
@@ -40,6 +43,6 @@ class CountrySearch extends BaseSearch
      */
     protected function searchableAttributes()
     {
-        return ['code', 'name', 'name_en'];
+        return ['code', 'name', 'name_en', 'is_active'];
     }
 }

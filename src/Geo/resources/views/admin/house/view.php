@@ -1,36 +1,53 @@
 <?php
+
 /*
+ * Карточка дома.
+ *
  * @var yii\web\View $this
  * @var vyiiw\geo\Model\House $model
  */
+
+use vyiiw\geo\Helper\GeoUrl;
 use yii\helpers\Html;
-use yii\helpers\Url;
+use yii\widgets\DetailView;
 
 $this->title = $model->getFullName();
-
-$rows = [
-    Yii::t('geo', 'Street') => $model->street !== null ? $model->street->getDisplayName() : '',
-    Yii::t('geo', 'Number') => $model->number,
-    Yii::t('geo', 'Building') => $model->building,
-    Yii::t('geo', 'Postal code') => $model->postal_code,
-    Yii::t('geo', 'Latitude') => $model->latitude,
-    Yii::t('geo', 'Longitude') => $model->longitude,
-];
+$this->params['breadcrumbs'][] = ['label' => Yii::t('geo', 'Houses'), 'url' => GeoUrl::to(['index'])];
+$this->params['breadcrumbs'][] = $this->title;
 ?>
-<h1 class="geo-admin__title" style="margin:0 0 16px"><?= Html::encode($this->title) ?></h1>
 
-<div class="geo-admin__card">
-    <table class="geo-table">
-        <?php foreach ($rows as $label => $value): ?>
-            <tr>
-                <th style="width:220px"><?= Html::encode($label) ?></th>
-                <td><?= Html::encode((string) $value) ?></td>
-            </tr>
-        <?php endforeach; ?>
-    </table>
+<?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
-    <div class="geo-form-actions">
-        <a href="<?= Html::encode(Url::to(['update', 'id' => $model->id])) ?>" class="geo-btn geo-btn--primary"><?= Yii::t('geo', 'Edit') ?></a>
-        <a href="<?= Html::encode(Url::to(['index'])) ?>" class="geo-btn"><?= Yii::t('geo', 'Back to list') ?></a>
-    </div>
+<?= DetailView::widget([
+    'model' => $model,
+    'options' => ['class' => 'table table-striped table-bordered align-middle detail-view'],
+    'attributes' => [
+        [
+            'attribute' => 'street_id',
+            'value' => $model->street !== null ? $model->street->getDisplayName() : '',
+        ],
+        'number',
+        'building',
+        'postal_code',
+        'latitude',
+        'longitude',
+        [
+            'attribute' => 'is_active',
+            'format' => 'raw',
+            'value' => $model->is_active
+                ? '<span class="badge bg-success">' . Yii::t('geo', 'Yes') . '</span>'
+                : '<span class="badge bg-secondary">' . Yii::t('geo', 'No') . '</span>',
+        ],
+    ],
+]) ?>
+
+<div class="d-flex gap-2 mt-3">
+    <?= Html::a(
+        '<i class="bi bi-pencil"></i> ' . Yii::t('geo', 'Edit'),
+        GeoUrl::to(['update', 'id' => $model->id]),
+        ['class' => 'btn btn-primary']
+    ) ?>
+    <?= Html::a(Yii::t('geo', 'Back to list'), GeoUrl::to(['index']), ['class' => 'btn btn-outline-secondary']) ?>
 </div>
+
+<?php $this->endContent() ?>

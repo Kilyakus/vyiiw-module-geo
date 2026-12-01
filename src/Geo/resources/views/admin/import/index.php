@@ -3,6 +3,9 @@
 /*
  * Импорт адресов.
  *
+ * Разметка переведена на Bootstrap 5 (row/col/card/form-control/btn),
+ * JavaScript остался прежним — он не зависит от оформления.
+ *
  * @var yii\web\View $this
  * @var bool $geocoderEnabled
  */
@@ -12,43 +15,67 @@ use yii\helpers\Json;
 use yii\helpers\Url;
 
 $this->title = Yii::t('geo', 'Import');
+$this->params['breadcrumbs'][] = $this->title;
+
 $csrf = Yii::$app->request->getCsrfToken();
 ?>
-<h1 class="geo-admin__title" style="margin:0 0 6px"><?= Html::encode($this->title) ?></h1>
+
+<?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
 <?php if (!$geocoderEnabled): ?>
-    <div class="geo-flash geo-flash--error" style="margin-bottom:16px">
+    <div class="alert alert-warning">
         <?= Yii::t('geo', 'The geocoder is disabled. Set {setting} to true in the module configuration.', [
             'setting' => '<code>geocoderEnabled</code>',
         ]) ?>
     </div>
 <?php endif; ?>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px" class="geo-import">
-    <div class="geo-admin__card">
-        <h2 style="margin:0 0 12px;font-size:16px"><?= Yii::t('geo', 'One address') ?></h2>
-        <div class="geo-form-row">
-            <label for="import-address"><?= Yii::t('geo', 'Address') ?></label>
-            <input type="text" id="import-address" placeholder="<?= Html::encode(Yii::t('geo', 'Yekaterinburg, Lenina 1')) ?>">
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="card-title m-0"><?= Yii::t('geo', 'One address') ?></h5>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="import-address" class="form-label"><?= Yii::t('geo', 'Address') ?></label>
+                    <input type="text" class="form-control" id="import-address"
+                           placeholder="<?= Html::encode(Yii::t('geo', 'Yekaterinburg, Lenina 1')) ?>">
+                </div>
+
+                <button type="button" class="btn btn-primary" id="import-one"
+                        <?= $geocoderEnabled ? '' : 'disabled' ?>>
+                    <?= Yii::t('geo', 'Find and save') ?>
+                </button>
+
+                <div id="import-one-result" class="mt-3 small"></div>
+            </div>
         </div>
-        <button type="button" class="geo-btn geo-btn--primary" id="import-one" <?= $geocoderEnabled ? '' : 'disabled' ?>>
-            <?= Yii::t('geo', 'Find and save') ?>
-        </button>
-        <div id="import-one-result" style="margin-top:12px;font-size:14px"></div>
     </div>
 
-    <div class="geo-admin__card">
-        <h2 style="margin:0 0 12px;font-size:16px"><?= Yii::t('geo', 'CSV file') ?></h2>
-        <p style="margin:0 0 12px;font-size:13px;color:#6b7280">
-            <?= Yii::t('geo', 'One address per line. The first column is used, separated by a comma or semicolon.') ?>
-        </p>
-        <div class="geo-form-row">
-            <input type="file" id="import-file" accept=".csv,.txt" <?= $geocoderEnabled ? '' : 'disabled' ?>>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header">
+                <h5 class="card-title m-0"><?= Yii::t('geo', 'CSV file') ?></h5>
+            </div>
+            <div class="card-body">
+                <p class="text-muted small">
+                    <?= Yii::t('geo', 'One address per line. The first column is used, separated by a comma or semicolon.') ?>
+                </p>
+
+                <div class="mb-3">
+                    <input type="file" class="form-control" id="import-file" accept=".csv,.txt"
+                           <?= $geocoderEnabled ? '' : 'disabled' ?>>
+                </div>
+
+                <button type="button" class="btn btn-primary" id="import-upload"
+                        <?= $geocoderEnabled ? '' : 'disabled' ?>>
+                    <?= Yii::t('geo', 'Upload and import') ?>
+                </button>
+
+                <div id="import-file-result" class="mt-3 small"></div>
+            </div>
         </div>
-        <button type="button" class="geo-btn geo-btn--primary" id="import-upload" <?= $geocoderEnabled ? '' : 'disabled' ?>>
-            <?= Yii::t('geo', 'Upload and import') ?>
-        </button>
-        <div id="import-file-result" style="margin-top:12px;font-size:14px"></div>
     </div>
 </div>
 
@@ -84,16 +111,16 @@ $js = <<<JS
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (data.error) {
-                    box.innerHTML = '<span style="color:#b91c1c">' + esc(data.error) + '</span>';
+                    box.innerHTML = '<span class="text-danger">' + esc(data.error) + '</span>';
                     return;
                 }
 
                 box.innerHTML = data.results.map(function (row) {
                     var created = row.created.length
-                        ? '<span style="color:#065f46">+' + row.created.length + ' ' + esc(row.created.join(', ')) + '</span>'
-                        : '<span style="color:#6b7280">already in the database</span>';
+                        ? '<span class="text-success">+' + row.created.length + ' ' + esc(row.created.join(', ')) + '</span>'
+                        : '<span class="text-muted">already in the database</span>';
 
-                    return '<div style="padding:6px 0;border-bottom:1px solid #eef0f3">' + esc(row.display) + '<br>' + created + '</div>';
+                    return '<div class="py-2 border-bottom">' + esc(row.display) + '<br>' + created + '</div>';
                 }).join('');
             })
             .catch(function () { box.textContent = 'Request failed'; });
@@ -115,16 +142,16 @@ $js = <<<JS
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (data.error) {
-                    box.innerHTML = '<span style="color:#b91c1c">' + esc(data.error) + '</span>';
+                    box.innerHTML = '<span class="text-danger">' + esc(data.error) + '</span>';
                     return;
                 }
 
                 var stats = data.stats;
 
                 box.innerHTML = '<div><strong>' + stats.imported + '</strong> / ' + stats.lines + ' lines processed</div>' +
-                    '<div style="color:#065f46">' + stats.created + ' new records</div>' +
+                    '<div class="text-success">' + stats.created + ' new records</div>' +
                     (stats.errors.length
-                        ? '<div style="margin-top:8px;color:#b91c1c">' + stats.errors.map(function (e) {
+                        ? '<div class="mt-2 text-danger">' + stats.errors.map(function (e) {
                             return 'line ' + e.line + ': ' + esc(e.address);
                         }).join('<br>') + '</div>'
                         : '');
@@ -141,3 +168,5 @@ JS;
 
 $this->registerJs($js);
 ?>
+
+<?php $this->endContent() ?>

@@ -33,7 +33,11 @@ use yii\web\NotFoundHttpException;
 abstract class BaseController extends Controller
 {
     /**
-     * {@inheritdoc}
+     * Шаблон по умолчанию. Переопределяется настройкой
+     * [[\vyiiw\geo\Module::$adminLayout]] и общим `layout` из конфига
+     * приложения — см. [[resolveLayout()]].
+     *
+     * @var string
      */
     public $layout = '@vyiiw/geo/resources/views/layouts/admin';
 
@@ -49,6 +53,39 @@ abstract class BaseController extends Controller
         if ($this->module !== null) {
             $this->module->setViewPath($this->module->getViewPath());
         }
+
+        $this->layout = $this->resolveLayout();
+    }
+
+    /**
+     * Какой шаблон брать для админских страниц.
+     *
+     * Приоритет:
+     *  1. `layout`, заданный контроллеру явно в `controllerMap`
+     *     (наследие Yii: свойство не равно значению по умолчанию);
+     *  2. [[\vyiiw\geo\Module::$adminLayout]] из конфига модуля;
+     *  3. шаблон модуля из поставки.
+     *
+     * Так модуль можно встроить в чужую админку (`@vendor/kilyakus/vyiiw/
+     * views/layouts/base.php`), не переопределяя контроллеры.
+     *
+     * @return string
+     */
+    protected function resolveLayout()
+    {
+        $default = '@vyiiw/geo/resources/views/layouts/admin';
+
+        // Родительский класс объявил `$layout = null`; сюда значение
+        // попадает только если его задали снаружи или в init() модуля.
+        if ($this->layout !== null && $this->layout !== $default) {
+            return $this->layout;
+        }
+
+        if ($this->module instanceof \vyiiw\geo\Module && $this->module->adminLayout) {
+            return $this->module->adminLayout;
+        }
+
+        return $default;
     }
 
     /**

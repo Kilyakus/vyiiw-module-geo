@@ -1,47 +1,73 @@
 <?php
+
 /*
+ * Карточка города.
+ *
  * @var yii\web\View $this
  * @var vyiiw\geo\Model\City $model
  */
+
+use vyiiw\geo\Helper\GeoUrl;
 use yii\helpers\Html;
-use yii\helpers\Url;
+use yii\widgets\DetailView;
 
 $this->title = $model->getDisplayName();
-
-$rows = [
-    Yii::t('geo', 'Country') => $model->country !== null ? $model->country->getDisplayName() : '',
-    Yii::t('geo', 'Region') => $model->region !== null ? $model->region->getDisplayName() : '',
-    Yii::t('geo', 'Type') => $model->getTypeLabel(),
-    Yii::t('geo', 'Postal code') => $model->postal_code,
-    Yii::t('geo', 'Population') => $model->population,
-    Yii::t('geo', 'Time zone') => $model->timezone,
-    Yii::t('geo', 'Latitude') => $model->latitude,
-    Yii::t('geo', 'Longitude') => $model->longitude,
-    Yii::t('geo', 'Active') => $model->is_active ? Yii::t('geo', 'Yes') : Yii::t('geo', 'No'),
-];
+$this->params['breadcrumbs'][] = ['label' => Yii::t('geo', 'Cities'), 'url' => GeoUrl::to(['index'])];
+$this->params['breadcrumbs'][] = $this->title;
 ?>
-<h1 class="geo-admin__title" style="margin:0 0 16px"><?= Html::encode($this->title) ?></h1>
 
-<div class="geo-admin__card">
-    <table class="geo-table">
-        <?php foreach ($rows as $label => $value): ?>
-            <tr>
-                <th style="width:220px"><?= Html::encode($label) ?></th>
-                <td><?= Html::encode((string) $value) ?></td>
-            </tr>
-        <?php endforeach; ?>
-        <tr>
-            <th><?= Yii::t('geo', 'Streets') ?></th>
-            <td><?= Html::a($model->getStreets()->count(), ['streets', 'id' => $model->id]) ?></td>
-        </tr>
-        <tr>
-            <th><?= Yii::t('geo', 'Districts') ?></th>
-            <td><?= count($model->districts) ?></td>
-        </tr>
-    </table>
+<?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
-    <div class="geo-form-actions">
-        <a href="<?= Html::encode(Url::to(['update', 'id' => $model->id])) ?>" class="geo-btn geo-btn--primary"><?= Yii::t('geo', 'Edit') ?></a>
-        <a href="<?= Html::encode(Url::to(['index'])) ?>" class="geo-btn"><?= Yii::t('geo', 'Back to list') ?></a>
-    </div>
+<?= DetailView::widget([
+    'model' => $model,
+    'options' => ['class' => 'table table-striped table-bordered align-middle detail-view'],
+    'attributes' => [
+        [
+            'attribute' => 'country_id',
+            'value' => $model->country !== null ? $model->country->getDisplayName() : '',
+        ],
+        [
+            'attribute' => 'region_id',
+            'value' => $model->region !== null ? $model->region->getDisplayName() : '',
+        ],
+        [
+            'attribute' => 'type',
+            'value' => $model->getTypeLabel(),
+        ],
+        'postal_code',
+        'population',
+        'timezone',
+        'latitude',
+        'longitude',
+        [
+            'attribute' => 'is_active',
+            'format' => 'raw',
+            'value' => $model->is_active
+                ? '<span class="badge bg-success">' . Yii::t('geo', 'Yes') . '</span>'
+                : '<span class="badge bg-secondary">' . Yii::t('geo', 'No') . '</span>',
+        ],
+        [
+            'label' => Yii::t('geo', 'Streets'),
+            'format' => 'raw',
+            'value' => Html::a(
+                $model->getStreets()->count(),
+                GeoUrl::to(['streets', 'id' => $model->id])
+            ),
+        ],
+        [
+            'label' => Yii::t('geo', 'Districts'),
+            'value' => count($model->districts),
+        ],
+    ],
+]) ?>
+
+<div class="d-flex gap-2 mt-3">
+    <?= Html::a(
+        '<i class="bi bi-pencil"></i> ' . Yii::t('geo', 'Edit'),
+        GeoUrl::to(['update', 'id' => $model->id]),
+        ['class' => 'btn btn-primary']
+    ) ?>
+    <?= Html::a(Yii::t('geo', 'Back to list'), GeoUrl::to(['index']), ['class' => 'btn btn-outline-secondary']) ?>
 </div>
+
+<?php $this->endContent() ?>

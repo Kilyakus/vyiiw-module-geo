@@ -1,41 +1,54 @@
 <?php
+
 /*
+ * Форма региона.
+ *
  * @var yii\web\View $this
  * @var vyiiw\geo\Model\Region $model
  */
+
+use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\Country;
 use vyiiw\geo\Model\Region;
 use yii\helpers\Html;
-use yii\helpers\Url;
 use yii\widgets\ActiveForm;
 
 $this->title = $model->isNewRecord ? Yii::t('geo', 'New region') : $model->getDisplayName();
+$this->params['breadcrumbs'][] = ['label' => Yii::t('geo', 'Regions'), 'url' => GeoUrl::to(['index'])];
+$this->params['breadcrumbs'][] = $this->title;
 ?>
-<h1 class="geo-admin__title" style="margin:0 0 16px"><?= Html::encode($this->title) ?></h1>
 
-<div class="geo-admin__card">
-    <?php $form = ActiveForm::begin(['id' => 'region-form']) ?>
+<?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
-    <?php if ($model->hasErrors()): ?>
-        <div class="geo-flash geo-flash--error"><?= Html::errorSummary($model, ['header' => '']) ?></div>
-    <?php endif; ?>
+<?php $form = ActiveForm::begin([
+    'id' => 'region-form',
+    'options' => ['class' => 'row g-3'],
+    'fieldConfig' => ['options' => ['class' => 'col-md-6']],
+]) ?>
 
-    <?= $form->field($model, 'country_id')->dropDownList(Country::listData(), ['prompt' => '—']) ?>
-    <?= $form->field($model, 'parent_id')->dropDownList(
-        Region::listData($model->country_id, 'country_id'),
-        ['prompt' => Yii::t('geo', '— none —')]
-    ) ?>
-    <?= $form->field($model, 'name')->textInput(['maxlength' => true]) ?>
-    <?= $form->field($model, 'name_en')->textInput(['maxlength' => true]) ?>
-    <?= $form->field($model, 'code')->textInput(['maxlength' => true]) ?>
-    <?= $form->field($model, 'type')->dropDownList(Region::typeList()) ?>
-    <?= $form->field($model, 'latitude')->textInput() ?>
-    <?= $form->field($model, 'longitude')->textInput() ?>
-
-    <div class="geo-form-actions">
-        <button type="submit" class="geo-btn geo-btn--primary"><?= Yii::t('geo', 'Save') ?></button>
-        <a href="<?= Html::encode(Url::to(['index'])) ?>" class="geo-btn"><?= Yii::t('geo', 'Back to list') ?></a>
+<?php if ($model->hasErrors()): ?>
+    <div class="col-12">
+        <?= $form->errorSummary($model) ?>
     </div>
+<?php endif; ?>
 
-    <?php ActiveForm::end() ?>
+<?= $form->field($model, 'country_id')->dropDownList(Country::listData(), ['prompt' => '—']) ?>
+<?= $form->field($model, 'parent_id')->dropDownList(
+    Region::listData($model->country_id, 'country_id'),
+    ['prompt' => Yii::t('geo', '— none —')]
+) ?>
+<?= $form->field($model, 'name')->textInput(['maxlength' => true]) ?>
+<?= $form->field($model, 'name_en')->textInput(['maxlength' => true]) ?>
+<?= $form->field($model, 'code')->textInput(['maxlength' => true]) ?>
+<?= $form->field($model, 'type')->dropDownList(Region::typeList()) ?>
+<?= $form->field($model, 'latitude')->textInput() ?>
+<?= $form->field($model, 'longitude')->textInput() ?>
+
+<div class="col-12 d-flex gap-2 mt-4">
+    <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>
+    <?= Html::a(Yii::t('geo', 'Back to list'), GeoUrl::to(['index']), ['class' => 'btn btn-outline-secondary']) ?>
 </div>
+
+<?php ActiveForm::end() ?>
+
+<?php $this->endContent() ?>

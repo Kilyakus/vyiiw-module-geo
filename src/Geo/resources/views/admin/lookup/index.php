@@ -15,37 +15,53 @@ use yii\helpers\Url;
 GeoAsset::register($this);
 
 $this->title = Yii::t('geo', 'Lookup');
+$this->params['breadcrumbs'][] = $this->title;
 ?>
-<h1 class="geo-admin__title" style="margin:0 0 6px"><?= Html::encode($this->title) ?></h1>
-<p style="margin:0 0 18px;color:#6b7280;font-size:14px">
+
+<?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
+
+<p class="text-muted">
     <?= Yii::t('geo', 'Type an address to see what is already in the database, or click the map to find the nearest city.') ?>
 </p>
 
-<div style="display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:18px" class="geo-lookup">
-    <div class="geo-admin__card">
-        <div class="geo-form-row">
-            <label for="lookup-address"><?= Yii::t('geo', 'Address') ?></label>
-            <div style="display:flex;gap:8px">
-                <input type="text" id="lookup-address" placeholder="<?= Html::encode(Yii::t('geo', 'Yekaterinburg, Lenina 1')) ?>" style="flex:1">
-                <button type="button" class="geo-btn geo-btn--primary" id="lookup-search"><?= Yii::t('geo', 'Find') ?></button>
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="lookup-address" class="form-label"><?= Yii::t('geo', 'Address') ?></label>
+                    <div class="input-group">
+                        <input type="text" class="form-control" id="lookup-address"
+                               placeholder="<?= Html::encode(Yii::t('geo', 'Yekaterinburg, Lenina 1')) ?>">
+                        <button type="button" class="btn btn-primary" id="lookup-search">
+                            <?= Yii::t('geo', 'Find') ?>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="lookup-result" class="small"></div>
             </div>
         </div>
-
-        <div id="lookup-result" style="font-size:14px"></div>
     </div>
 
-    <div class="geo-admin__card">
-        <div class="geo-form-row">
-            <label><?= Yii::t('geo', 'Coordinates') ?></label>
-            <div style="display:flex;gap:8px;align-items:center">
-                <input type="text" id="lookup-lat" placeholder="56.8389" style="width:120px">
-                <input type="text" id="lookup-lng" placeholder="60.6057" style="width:120px">
-                <button type="button" class="geo-btn" id="lookup-coords"><?= Yii::t('geo', 'Find city') ?></button>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="mb-3">
+                    <label class="form-label"><?= Yii::t('geo', 'Coordinates') ?></label>
+                    <div class="d-flex gap-2 align-items-center flex-wrap">
+                        <input type="text" class="form-control" style="max-width:120px" id="lookup-lat" placeholder="56.8389">
+                        <input type="text" class="form-control" style="max-width:120px" id="lookup-lng" placeholder="60.6057">
+                        <button type="button" class="btn btn-outline-secondary" id="lookup-coords">
+                            <?= Yii::t('geo', 'Find city') ?>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="geo-map border rounded" id="lookup-map" style="height:260px"></div>
+                <div id="lookup-cities" class="mt-3 small"></div>
             </div>
         </div>
-
-        <div class="geo-map" id="lookup-map" style="height:260px"></div>
-        <div id="lookup-cities" style="margin-top:12px;font-size:14px"></div>
     </div>
 </div>
 
@@ -84,15 +100,15 @@ $js = <<<JS
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (!data.cities || !data.cities.length) {
-                    box.innerHTML = '<em>No cities within the radius.</em>';
+                    box.innerHTML = '<em class="text-muted">No cities within the radius.</em>';
                     return;
                 }
 
                 box.innerHTML = data.cities.map(function (city) {
-                    return '<div style="padding:6px 0;border-bottom:1px solid #eef0f3">' +
+                    return '<div class="py-2 border-bottom">' +
                         '<strong>' + esc(city.text) + '</strong> ' +
-                        '<span style="color:#6b7280">' + city.distance + ' km</span>' +
-                        '<div style="font-size:12px;color:#9aa1ab">' + esc(city.region) + ', ' + esc(city.country) + '</div>' +
+                        '<span class="text-muted">' + city.distance + ' km</span>' +
+                        '<div class="small text-muted">' + esc(city.region) + ', ' + esc(city.country) + '</div>' +
                         '</div>';
                 }).join('');
             })
@@ -114,14 +130,14 @@ $js = <<<JS
 
                 ['country', 'region', 'city', 'street', 'house'].forEach(function (level) {
                     var item = local[level];
-                    rows.push('<tr><th style="text-align:left;padding:5px 8px 5px 0;color:#6b7280;font-weight:600">' +
-                        level + '</th><td style="padding:5px 0">' +
-                        (item ? '<span style="color:#065f46">✓ ' + esc(item.text) + '</span>' : '<span style="color:#c0c5cc">—</span>') +
+                    rows.push('<tr><th class="pe-3 py-1 text-muted fw-semibold text-start">' +
+                        level + '</th><td class="py-1">' +
+                        (item ? '<span class="text-success">✓ ' + esc(item.text) + '</span>' : '<span class="text-muted">—</span>') +
                         '</td></tr>');
                 });
 
-                box.innerHTML = '<table style="width:100%;border-collapse:collapse">' + rows.join('') + '</table>' +
-                    (local.display ? '<p style="margin:10px 0 0;font-size:13px;color:#374151"><strong>Matched:</strong> ' + esc(local.display) + '</p>' : '');
+                box.innerHTML = '<table class="table table-sm mb-0">' + rows.join('') + '</table>' +
+                    (local.display ? '<p class="mt-2 mb-0 small"><strong>Matched:</strong> ' + esc(local.display) + '</p>' : '');
             })
             .catch(function () { box.textContent = 'Request failed'; });
     });
@@ -141,3 +157,5 @@ JS;
 
 $this->registerJs($js);
 ?>
+
+<?php $this->endContent() ?>
