@@ -70,15 +70,19 @@ $urls = Json::encode([
     'search' => Url::to(['/geo/admin/lookup/search']),
     'coords' => Url::to(['/geo/admin/lookup/coords']),
 ]);
+// MapView ждёт center как пару [lat, lng] и сразу делает center.slice() —
+// поэтому передаём массив, а не отдельные числа.
 $initial = $cityExample !== null && $cityExample->latitude !== null
     ? [(float) $cityExample->latitude, (float) $cityExample->longitude]
     : [56.8389, 60.6057];
+
+$center = Json::encode($initial);
 
 $js = <<<JS
 (function () {
     var urls = {$urls};
     var map = new window.GeoAddressMap(document.getElementById('lookup-map'), {
-        center: {$initial[0]},
+        center: {$center},
         zoom: 11,
         onPick: function (lat, lng) {
             document.getElementById('lookup-lat').value = lat.toFixed(7);
