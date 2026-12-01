@@ -1,0 +1,56 @@
+{
+    "name": "kilyakus/vyiiw-module-geo",
+    "description": "Geography module for Vyiiw: countries, regions, cities (nested sets), streets and houses with local-first hybrid geocoding. Noncommercial use only (PolyForm Noncommercial 1.0.0).",
+    "keywords": [
+        "yii2",
+        "geo",
+        "geography",
+        "address",
+        "geocoder",
+        "nominatim",
+        "cities",
+        "countries"
+    ],
+    "type": "yii2-extension",
+    "license": "PolyForm-Noncommercial-1.0.0",
+    "authors": [
+        {
+            "name": "Kilyakus",
+            "homepage": "https://github.com/Kilyakus"
+        }
+    ],
+    "require": {
+        "php": ">=7.4",
+        "yiisoft/yii2": "~2.0.45"
+    },
+    "require-dev": {
+        "yiisoft/yii2-coding-standards": "~2.0"
+    },
+    "suggest": {
+        "yiisoft/yii2-bootstrap5": "For the Bootstrap 5 default views",
+        "yiisoft/yii2-bootstrap": "For the Bootstrap 3 alternative views",
+        "ext-intl": "For locale-aware country and language names"
+    },
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://asset-packagist.org"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "vyiiw\\geo\\": "src/Geo/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "vyiiw\\geo\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "bootstrap": "vyiiw\\geo\\Bootstrap"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

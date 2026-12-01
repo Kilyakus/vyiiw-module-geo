@@ -1,0 +1,1399 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Поле адреса — демо</title><style>/* Виджет ввода адреса: строка быстрого ввода + каскад + карта */
+
+.geo-address {
+    --geo-border: #d7dbe0;
+    --geo-border-strong: #b9c0c8;
+    --geo-accent: #2563eb;
+    --geo-accent-soft: #eff4ff;
+    --geo-text: #1f2937;
+    --geo-muted: #6b7280;
+    --geo-bg: #ffffff;
+    --geo-radius: 10px;
+
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--geo-text);
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr);
+    gap: 14px;
+}
+
+.geo-address *,
+.geo-address *::before,
+.geo-address *::after {
+    box-sizing: border-box;
+}
+
+/* ---------- строка быстрого ввода ---------- */
+
+.geo-quick {
+    position: relative;
+}
+
+.geo-quick-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--geo-muted);
+    margin-bottom: 6px;
+}
+
+.geo-quick-row {
+    display: flex;
+    gap: 8px;
+}
+
+.geo-quick-input {
+    flex: 1 1 auto;
+    width: 100%;
+    padding: 11px 14px;
+    font-size: 15px;
+    color: var(--geo-text);
+    background: var(--geo-bg);
+    border: 1px solid var(--geo-border);
+    border-radius: var(--geo-radius);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+}
+
+.geo-quick-input::placeholder {
+    color: #9aa1ab;
+}
+
+.geo-quick-input:focus {
+    border-color: var(--geo-accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, .15);
+}
+
+.geo-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 14px;
+    min-height: 42px;
+    font-size: 14px;
+    line-height: 1;
+    color: var(--geo-text);
+    background: #f6f7f9;
+    border: 1px solid var(--geo-border);
+    border-radius: var(--geo-radius);
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+    white-space: nowrap;
+}
+
+.geo-btn:hover {
+    background: #eef0f3;
+    border-color: var(--geo-border-strong);
+}
+
+.geo-btn svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+/* ---------- выпадающий список подсказок ---------- */
+
+.geo-suggest {
+    position: absolute;
+    z-index: 60;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    max-height: 320px;
+    overflow-y: auto;
+    padding: 6px;
+    background: var(--geo-bg);
+    border: 1px solid var(--geo-border);
+    border-radius: var(--geo-radius);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .14);
+}
+
+.geo-suggest-empty {
+    padding: 12px 14px;
+    font-size: 14px;
+    color: var(--geo-muted);
+}
+
+.geo-suggest-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 14px;
+    text-align: left;
+    color: var(--geo-text);
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.geo-suggest-item:hover,
+.geo-suggest-item:focus-visible {
+    background: var(--geo-accent-soft);
+    outline: none;
+}
+
+.geo-suggest-text {
+    font-weight: 500;
+}
+
+.geo-suggest-hint {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--geo-muted);
+}
+
+/* ---------- каскад ---------- */
+
+.geo-cascade {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+}
+
+.geo-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.geo-field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--geo-muted);
+}
+
+.geo-field select {
+    width: 100%;
+    padding: 9px 30px 9px 12px;
+    font-size: 14px;
+    color: var(--geo-text);
+    background: var(--geo-bg) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%236b7280' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center;
+    border: 1px solid var(--geo-border);
+    border-radius: 8px;
+    appearance: none;
+    outline: none;
+    cursor: pointer;
+}
+
+.geo-field select:focus {
+    border-color: var(--geo-accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, .15);
+}
+
+.geo-field select:disabled {
+    color: #9aa1ab;
+    background-color: #f7f8fa;
+    cursor: not-allowed;
+}
+
+/* ---------- карта ---------- */
+
+.geo-map-wrap {
+    position: relative;
+}
+
+.geo-map {
+    position: relative;
+    width: 100%;
+    height: 300px;
+    overflow: hidden;
+    background: #e8ebef;
+    border: 1px solid var(--geo-border);
+    border-radius: var(--geo-radius);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+
+.geo-map.is-dragging {
+    cursor: grabbing;
+}
+
+.geo-map-layers {
+    position: absolute;
+    inset: 0;
+}
+
+.geo-map-tile {
+    position: absolute;
+    width: 256px;
+    height: 256px;
+    pointer-events: none;
+}
+
+.geo-map-marker {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    margin: -22px 0 0 -11px;
+    pointer-events: none;
+}
+
+.geo-map-marker::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--geo-accent);
+    border: 3px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, .35);
+}
+
+.geo-map-attribution {
+    position: absolute;
+    right: 8px;
+    bottom: 6px;
+    padding: 2px 6px;
+    font-size: 10px;
+    color: #4b5563;
+    background: rgba(255, 255, 255, .8);
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+.geo-map-zoom {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid var(--geo-border);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, .12);
+}
+
+.geo-map-zoom button {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--geo-text);
+    background: #fff;
+    border: 0;
+    cursor: pointer;
+}
+
+.geo-map-zoom button:hover {
+    background: #f1f3f6;
+}
+
+.geo-position {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--geo-muted);
+}
+
+.geo-position code {
+    padding: 2px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--geo-text);
+    background: #f3f4f6;
+    border-radius: 5px;
+}
+
+/* ---------- адаптив ---------- */
+
+@media (min-width: 760px) {
+    .geo-address--with-map {
+        grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+        align-items: start;
+    }
+
+    .geo-address--with-map .geo-map-wrap {
+        grid-row: 1 / span 4;
+        grid-column: 2;
+    }
+
+    .geo-address--with-map .geo-map {
+        height: 380px;
+    }
+}
+
+@media (max-width: 759px) {
+    .geo-cascade {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .geo-address * {
+        transition: none !important;
+    }
+}
+</style></head><body><div class="demo-shell"><h1 class="demo-title">Поле адреса</h1><p class="demo-sub">Одно поле быстрого ввода, каскадные списки и карта — на одной форме. Все три способа пишут в одни и те же поля.</p><div class="demo-card"><div id="geo-address-fdf125a4" class="geo-address geo-address--with-map" data-geo-address-input data-config="{&quot;suggestUrl&quot;:&quot;/geo/suggest&quot;,&quot;resolveUrl&quot;:&quot;/geo/suggest/resolve&quot;,&quot;nearbyUrl&quot;:&quot;/geo/suggest/nearby&quot;,&quot;minLength&quot;:2,&quot;limit&quot;:20,&quot;language&quot;:&quot;ru&quot;,&quot;map&quot;:{&quot;zoom&quot;:12,&quot;tileUrl&quot;:&quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&quot;,&quot;center&quot;:[56.8389,60.6057]},&quot;levels&quot;:[&quot;country&quot;,&quot;region&quot;,&quot;city&quot;,&quot;street&quot;,&quot;house&quot;],&quot;messages&quot;:{&quot;empty&quot;:&quot;Ничего не найдено&quot;,&quot;loading&quot;:&quot;Поиск…&quot;,&quot;error&quot;:&quot;Ошибка запроса&quot;,&quot;locate&quot;:&quot;Определить местоположение&quot;,&quot;clear&quot;:&quot;Очистить&quot;},&quot;_label&quot;:&quot;&quot;,&quot;_latName&quot;:&quot;Place[latitude]&quot;,&quot;_lngName&quot;:&quot;Place[longitude]&quot;}">
+
+    <div class="geo-quick" data-role="quick">
+        <label class="geo-quick-label" for="geo-address-fdf125a4-quick">
+            Адрес        </label>
+        <div class="geo-quick-row">
+            <input
+                type="text"
+                id="geo-address-fdf125a4-quick"
+                class="geo-quick-input"
+                data-role="quick-input"
+                autocomplete="off"
+                spellcheck="false"
+                value=""
+                placeholder="Начните вводить: город, улица, дом"
+                aria-describedby="geo-address-fdf125a4-hint"
+            >
+            <button type="button" class="geo-btn" data-role="locate" title="Определить местоположение">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>                Моё место            </button>
+            <button type="button" class="geo-btn" data-role="clear" title="Очистить">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>            </button>
+        </div>
+        <p id="geo-address-fdf125a4-hint" class="geo-position" style="margin:8px 0 0">
+            Выберите подсказку или заполните списки ниже — оба способа пишут в одни и те же поля.        </p>
+    </div>
+
+    <div class="geo-cascade" data-role="cascade">
+                    <div class="geo-field" data-role="field" data-level="country">
+                <label class="geo-field-label" for="geo-address-fdf125a4-country">
+                    Страна                </label>
+                <select
+                    id="geo-address-fdf125a4-country"
+                    name="Place[country_id]"
+                    class="geo-field-select"
+                    data-level="country"
+                                    >
+                    <option value="">—</option>
+                                            <option
+                            value="11"
+                                                    >Новая Зеландия</option>
+                                            <option
+                            value="10"
+                                                    >Россия</option>
+                                    </select>
+                <span data-role="list" hidden></span>
+            </div>
+                    <div class="geo-field" data-role="field" data-level="region">
+                <label class="geo-field-label" for="geo-address-fdf125a4-region">
+                    Регион                </label>
+                <select
+                    id="geo-address-fdf125a4-region"
+                    name="Place[region_id]"
+                    class="geo-field-select"
+                    data-level="region"
+                                    >
+                    <option value="">—</option>
+                                            <option
+                            value="6"
+                                                    >Свердловская область</option>
+                                    </select>
+                <span data-role="list" hidden></span>
+            </div>
+                    <div class="geo-field" data-role="field" data-level="city">
+                <label class="geo-field-label" for="geo-address-fdf125a4-city">
+                    Город                </label>
+                <select
+                    id="geo-address-fdf125a4-city"
+                    name="Place[city_id]"
+                    class="geo-field-select"
+                    data-level="city"
+                                    >
+                    <option value="">—</option>
+                                            <option
+                            value="7"
+                                                    >Екатеринбург</option>
+                                            <option
+                            value="8"
+                                                    >Окленд</option>
+                                    </select>
+                <span data-role="list" hidden></span>
+            </div>
+                    <div class="geo-field" data-role="field" data-level="street">
+                <label class="geo-field-label" for="geo-address-fdf125a4-street">
+                    Улица                </label>
+                <select
+                    id="geo-address-fdf125a4-street"
+                    name="Place[street_id]"
+                    class="geo-field-select"
+                    data-level="street"
+                    disabled                >
+                    <option value="">—</option>
+                                    </select>
+                <span data-role="list" hidden></span>
+            </div>
+                    <div class="geo-field" data-role="field" data-level="house">
+                <label class="geo-field-label" for="geo-address-fdf125a4-house">
+                    Дом                </label>
+                <select
+                    id="geo-address-fdf125a4-house"
+                    name="Place[house_id]"
+                    class="geo-field-select"
+                    data-level="house"
+                    disabled                >
+                    <option value="">—</option>
+                                    </select>
+                <span data-role="list" hidden></span>
+            </div>
+            </div>
+
+            <div class="geo-position" hidden>
+            <code data-role="position-label"></code>
+            <span data-role="position-hint"></span>
+        </div>
+    
+    <input type="hidden" name="Place[latitude]" data-role="latitude" value="">
+    <input type="hidden" name="Place[longitude]" data-role="longitude" value="">
+
+            <div class="geo-map-wrap">
+            <div class="geo-map" data-role="map" style="height:300px"></div>
+        </div>
+    </div>
+</div></div><script>/**
+ * Виджет ввода адреса.
+ *
+ * Один компонент на два режима одной формы:
+ *   1. строка быстрого ввода — пользователь печатает «Екатеринбург, Ленина 1»,
+ *      список подсказок приходит с нашего сервера;
+ *   2. каскад — страна → регион → город → улица → дом, каждый следующий
+ *      список зависит от предыдущего.
+ *
+ * Режимы синхронизированы: выбор в каскаде заполняет строку быстрого ввода,
+ * выбор подсказки в строке заполняет каскад. Оба пишут в одни и те же
+ * скрытые поля формы, поэтому на сервер уходит один и тот же набор id.
+ *
+ * Карта: если задан `mapOptions`, рисуется OpenStreetMap-карта с маркером;
+ * перетаскивание маркера уточняет координаты и, если координаты попали
+ * в другой город, предлагает сменить город.
+ *
+ * Никаких зависимостей — ни jQuery, ни Leaflet, ни Select2. Карта —
+ * обычные тайлы растра через <img> и пересчёт координат в пиксели.
+ * Поэтому виджет работает и там, где на странице нет jQuery.
+ */
+(function (window, document) {
+    'use strict';
+
+    var DEFAULTS = {
+        suggestUrl: '/geo/suggest',
+        resolveUrl: '/geo/resolve',
+        nearbyUrl: '/geo/nearby',
+        minLength: 2,
+        delay: 250,
+        limit: 20,
+        map: null,
+        language: 'ru',
+        messages: {
+            empty: 'Ничего не найдено',
+            loading: 'Поиск…',
+            error: 'Ошибка запроса',
+            locate: 'Определить местоположение',
+            clear: 'Очистить'
+        }
+    };
+
+    function assign(target) {
+        for (var i = 1; i < arguments.length; i++) {
+            var source = arguments[i];
+            if (!source) continue;
+            for (var key in source) {
+                if (Object.prototype.hasOwnProperty.call(source, key)) {
+                    target[key] = source[key];
+                }
+            }
+        }
+        return target;
+    }
+
+    function el(tag, className, parent) {
+        var node = document.createElement(tag);
+        if (className) node.className = className;
+        if (parent) parent.appendChild(node);
+        return node;
+    }
+
+    function debounce(fn, delay) {
+        var timer = null;
+        return function () {
+            var args = arguments, ctx = this;
+            clearTimeout(timer);
+            timer = setTimeout(function () { fn.apply(ctx, args); }, delay);
+        };
+    }
+
+    function encode(params) {
+        var parts = [];
+        for (var key in params) {
+            if (params[key] === null || params[key] === undefined || params[key] === '') continue;
+            parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(params[key]));
+        }
+        return parts.join('&');
+    }
+
+    /* ---------------------------------------------------------------- */
+    /*  Карта без библиотек: проекция Меркатора, тайлы, маркер           */
+    /* ---------------------------------------------------------------- */
+
+    function MapView(container, options) {
+        this.options = assign({
+            center: [56.8389, 60.6057],
+            zoom: 12,
+            tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            attribution: '© OpenStreetMap',
+            onPick: null
+        }, options || {});
+
+        this.center = this.options.center.slice();
+        this.zoom = this.options.zoom;
+        this.container = container;
+        this.container.className = 'geo-map';
+        this.layers = el('div', 'geo-map-layers', this.container);
+        this.marker = null;
+        this.position = null;
+
+        this.build();
+        this.bind();
+        this.render();
+    }
+
+    MapView.prototype.build = function () {
+        var self = this;
+
+        this.attribution = el('div', 'geo-map-attribution', this.container);
+        this.attribution.textContent = this.options.attribution;
+
+        var zoomBox = el('div', 'geo-map-zoom', this.container);
+        var plus = el('button', 'geo-map-zoom-in', zoomBox);
+        plus.type = 'button';
+        plus.innerHTML = '+';
+        plus.setAttribute('aria-label', 'Zoom in');
+        var minus = el('button', 'geo-map-zoom-out', zoomBox);
+        minus.type = 'button';
+        minus.innerHTML = '−';
+        minus.setAttribute('aria-label', 'Zoom out');
+
+        plus.addEventListener('click', function () { self.setZoom(self.zoom + 1); });
+        minus.addEventListener('click', function () { self.setZoom(self.zoom - 1); });
+
+        this.markerLayer = el('div', 'geo-map-marker', this.container);
+        this.markerLayer.style.display = 'none';
+    };
+
+    MapView.prototype.bind = function () {
+        var self = this;
+        var drag = null;
+
+        this.container.addEventListener('mousedown', function (event) {
+            if (event.target.closest && event.target.closest('button')) return;
+            drag = { x: event.clientX, y: event.clientY, moved: false };
+            self.container.classList.add('is-dragging');
+        });
+
+        document.addEventListener('mousemove', function (event) {
+            if (!drag) return;
+            var dx = event.clientX - drag.x;
+            var dy = event.clientY - drag.y;
+            if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+            if (!drag.moved) return;
+            self.panBy(dx, dy);
+            drag.x = event.clientX;
+            drag.y = event.clientY;
+        });
+
+        document.addEventListener('mouseup', function (event) {
+            if (!drag) return;
+            var wasDrag = drag.moved;
+            self.container.classList.remove('is-dragging');
+            drag = null;
+            if (!wasDrag) self.pickAt(event);
+        });
+
+        this.container.addEventListener('wheel', function (event) {
+            event.preventDefault();
+            self.setZoom(self.zoom + (event.deltaY < 0 ? 1 : -1));
+        }, { passive: false });
+
+        var touchStart = null;
+
+        this.container.addEventListener('touchstart', function (event) {
+            if (event.touches.length === 1) {
+                touchStart = { x: event.touches[0].clientX, y: event.touches[0].clientY, moved: false, t: Date.now() };
+            }
+        }, { passive: true });
+
+        this.container.addEventListener('touchmove', function (event) {
+            if (!touchStart || event.touches.length !== 1) return;
+            var dx = event.touches[0].clientX - touchStart.x;
+            var dy = event.touches[0].clientY - touchStart.y;
+            if (Math.abs(dx) + Math.abs(dy) > 4) touchStart.moved = true;
+            if (touchStart.moved) {
+                self.panBy(dx, dy);
+                touchStart.x = event.touches[0].clientX;
+                touchStart.y = event.touches[0].clientY;
+            }
+        }, { passive: true });
+
+        this.container.addEventListener('touchend', function (event) {
+            if (!touchStart) return;
+            if (!touchStart.moved && Date.now() - touchStart.t < 400) {
+                var touch = event.changedTouches[0];
+                self.pickAt({ clientX: touch.clientX, clientY: touch.clientY });
+            }
+            touchStart = null;
+        });
+    };
+
+    MapView.prototype.size = function () {
+        return { width: this.container.clientWidth, height: this.container.clientHeight };
+    };
+
+    MapView.prototype.project = function (lat, lng, zoom) {
+        var scale = 256 * Math.pow(2, zoom);
+        var x = (lng + 180) / 360 * scale;
+        var sinLat = Math.sin(lat * Math.PI / 180);
+        var y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+        return { x: x, y: y };
+    };
+
+    MapView.prototype.unproject = function (x, y, zoom) {
+        var scale = 256 * Math.pow(2, zoom);
+        var lng = x / scale * 360 - 180;
+        var n = Math.PI - 2 * Math.PI * y / scale;
+        var lat = 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+        return { lat: lat, lng: lng };
+    };
+
+    MapView.prototype.render = function () {
+        var size = this.size();
+        if (!size.width || !size.height) return;
+
+        var centerPoint = this.project(this.center[0], this.center[1], this.zoom);
+        var originX = centerPoint.x - size.width / 2;
+        var originY = centerPoint.y - size.height / 2;
+
+        this.layers.innerHTML = '';
+
+        var tileSize = 256;
+        var minX = Math.floor(originX / tileSize);
+        var maxX = Math.floor((originX + size.width) / tileSize);
+        var minY = Math.floor(originY / tileSize);
+        var maxY = Math.floor((originY + size.height) / tileSize);
+        var maxTile = Math.pow(2, this.zoom);
+
+        for (var tx = minX; tx <= maxX; tx++) {
+            for (var ty = minY; ty <= maxY; ty++) {
+                if (ty < 0 || ty >= maxTile) continue;
+
+                var wrappedX = ((tx % maxTile) + maxTile) % maxTile;
+                var img = document.createElement('img');
+                img.className = 'geo-map-tile';
+                img.alt = '';
+                img.draggable = false;
+                img.src = this.options.tileUrl
+                    .replace('{z}', this.zoom)
+                    .replace('{x}', wrappedX)
+                    .replace('{y}', ty);
+                img.style.left = (tx * tileSize - originX) + 'px';
+                img.style.top = (ty * tileSize - originY) + 'px';
+                this.layers.appendChild(img);
+            }
+        }
+
+        this.placeMarker();
+    };
+
+    MapView.prototype.placeMarker = function () {
+        if (!this.position) {
+            this.markerLayer.style.display = 'none';
+            return;
+        }
+
+        var size = this.size();
+        var centerPoint = this.project(this.center[0], this.center[1], this.zoom);
+        var point = this.project(this.position[0], this.position[1], this.zoom);
+
+        this.markerLayer.style.display = 'block';
+        this.markerLayer.style.left = (size.width / 2 + point.x - centerPoint.x) + 'px';
+        this.markerLayer.style.top = (size.height / 2 + point.y - centerPoint.y) + 'px';
+    };
+
+    MapView.prototype.panBy = function (dx, dy) {
+        var size = this.size();
+        var centerPoint = this.project(this.center[0], this.center[1], this.zoom);
+        var next = this.unproject(centerPoint.x - dx, centerPoint.y - dy, this.zoom);
+        this.center = [next.lat, next.lng];
+        void size;
+        this.render();
+    };
+
+    MapView.prototype.setZoom = function (zoom) {
+        this.zoom = Math.max(2, Math.min(19, zoom));
+        this.render();
+    };
+
+    MapView.prototype.setCenter = function (lat, lng, zoom) {
+        this.center = [parseFloat(lat), parseFloat(lng)];
+        if (zoom) this.zoom = Math.max(2, Math.min(19, zoom));
+        this.render();
+    };
+
+    MapView.prototype.setMarker = function (lat, lng) {
+        if (lat === null || lng === null || lat === undefined || lng === undefined) {
+            this.position = null;
+        } else {
+            this.position = [parseFloat(lat), parseFloat(lng)];
+        }
+        this.placeMarker();
+    };
+
+    MapView.prototype.pickAt = function (event) {
+        var rect = this.container.getBoundingClientRect();
+        var size = this.size();
+        var x = event.clientX - rect.left;
+        var y = event.clientY - rect.top;
+
+        if (x < 0 || y < 0 || x > size.width || y > size.height) return;
+
+        var centerPoint = this.project(this.center[0], this.center[1], this.zoom);
+        var point = this.unproject(centerPoint.x + (x - size.width / 2), centerPoint.y + (y - size.height / 2), this.zoom);
+
+        this.setMarker(point.lat, point.lng);
+
+        if (typeof this.options.onPick === 'function') {
+            this.options.onPick(point.lat, point.lng);
+        }
+    };
+
+    MapView.prototype.invalidate = function () {
+        this.render();
+    };
+
+    /* ---------------------------------------------------------------- */
+    /*  Виджет                                                           */
+    /* ---------------------------------------------------------------- */
+
+    function GeoAddressInput(element, options) {
+        this.element = element;
+        this.options = assign({}, DEFAULTS, options || {});
+
+        this.levels = (this.options.levels || ['country', 'region', 'city', 'street', 'house']).slice();
+        this.selected = {};
+        this.fields = {};
+        this.suggests = {};
+        this.map = null;
+        this.lockSync = false;
+        this.suggestBox = null;
+
+        this.init();
+    }
+
+    GeoAddressInput.prototype.init = function () {
+        var self = this;
+
+        this.quick = this.element.querySelector('[data-role="quick"]');
+        this.quickInput = this.element.querySelector('[data-role="quick-input"]');
+        this.cascade = this.element.querySelector('[data-role="cascade"]');
+        this.buttonLocate = this.element.querySelector('[data-role="locate"]');
+        this.buttonClear = this.element.querySelector('[data-role="clear"]');
+        this.mapBox = this.element.querySelector('[data-role="map"]');
+
+        this.element.querySelectorAll('[data-role="field"]').forEach(function (node) {
+            var level = node.getAttribute('data-level');
+            var input = node.querySelector('input, select');
+
+            self.fields[level] = {
+                wrap: node,
+                input: input,
+                list: node.querySelector('[data-role="list"]')
+            };
+
+            if (input && input.tagName === 'SELECT') {
+                input.addEventListener('change', function () {
+                    self.cascadeChanged(level);
+                });
+            }
+        });
+
+        this.quickInput.addEventListener('input', debounce(function () {
+            self.searchQuick();
+        }, this.options.delay));
+
+        this.quickInput.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                self.resolveQuick();
+            }
+            if (event.key === 'Escape') {
+                self.hideSuggest();
+            }
+        });
+
+        this.quickInput.addEventListener('focus', function () {
+            if (self.quickInput.value.length >= self.options.minLength) {
+                self.searchQuick();
+            }
+        });
+
+        document.addEventListener('click', function (event) {
+            if (!self.suggestBox) return;
+            if (self.suggestBox.contains(event.target) || self.quickInput.contains(event.target)) return;
+            self.hideSuggest();
+        });
+
+        if (this.buttonLocate) {
+            this.buttonLocate.addEventListener('click', function () {
+                self.locate();
+            });
+        }
+
+        if (this.buttonClear) {
+            this.buttonClear.addEventListener('click', function () {
+                self.clear();
+            });
+        }
+
+        var current = this.element.getAttribute('data-position');
+        if (current) {
+            var parts = current.split(',');
+            if (parts.length === 2) {
+                this.setPosition(parseFloat(parts[0]), parseFloat(parts[1]), false);
+            }
+        }
+
+        if (this.mapBox && this.options.map) {
+            this.map = new MapView(this.mapBox, assign({}, this.options.map, {
+                onPick: function (lat, lng) {
+                    self.setPosition(lat, lng, true);
+                }
+            }));
+
+            window.addEventListener('resize', function () {
+                if (self.map) self.map.invalidate();
+            });
+        }
+
+        // Начальные значения каскада: если форма правит существующую
+        // запись, каждый уровень уже выбран.
+        for (var i = 0; i < this.levels.length; i++) {
+            var level = this.levels[i];
+            var field = this.fields[level];
+            if (!field || !field.input) continue;
+
+            var value = field.input.value;
+            if (value) {
+                this.selected[level] = parseInt(value, 10) || value;
+            }
+        }
+
+        this.refreshLabels();
+    };
+
+    /* -------------------------- строка ввода ------------------------ */
+
+    GeoAddressInput.prototype.searchQuick = function () {
+        var self = this;
+        var query = this.quickInput.value.trim();
+
+        if (query.length < this.options.minLength) {
+            this.hideSuggest();
+            return;
+        }
+
+        // уровень подсказки угадывается по контексту: чем больше уровней
+        // уже выбрано, тем глубже поиск
+        var level = 'city';
+        if (this.selected.street) level = 'house';
+        else if (this.selected.city) level = 'street';
+        else if (this.selected.region) level = 'city';
+        else if (query.indexOf(',') === -1) level = 'city';
+        else level = 'city';
+
+        var params = { q: query, level: level, limit: this.options.limit };
+
+        if (this.selected.country) params.country = this.selected.country;
+        if (this.selected.region) params.region = this.selected.region;
+        if (this.selected.city) params.city = this.selected.city;
+        if (this.selected.street) params.street = this.selected.street;
+
+        this.showSuggest(this.options.messages.loading, []);
+
+        fetch(this.options.suggestUrl + '/' + level + '?' + encode(params), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            var results = (data && data.results) || [];
+            if (!results.length) {
+                self.showSuggest(self.options.messages.empty, []);
+                return;
+            }
+            self.showSuggest(null, results, level);
+        }).catch(function () {
+            self.showSuggest(self.options.messages.error, []);
+        });
+    };
+
+    GeoAddressInput.prototype.showSuggest = function (message, results, level) {
+        var self = this;
+
+        if (!this.suggestBox) {
+            this.suggestBox = el('div', 'geo-suggest');
+            this.quick.appendChild(this.suggestBox);
+        }
+
+        this.suggestBox.innerHTML = '';
+
+        if (message) {
+            var hint = el('div', 'geo-suggest-empty', this.suggestBox);
+            hint.textContent = message;
+        }
+
+        results.forEach(function (item) {
+            var row = el('button', 'geo-suggest-item', self.suggestBox);
+            row.type = 'button';
+
+            var text = el('span', 'geo-suggest-text', row);
+            text.textContent = item.text;
+
+            if (item.hint) {
+                var extra = el('span', 'geo-suggest-hint', row);
+                extra.textContent = item.hint;
+            }
+
+            row.addEventListener('mousedown', function (event) {
+                event.preventDefault();
+                self.choose(level, item);
+                self.hideSuggest();
+            });
+        });
+
+        this.suggestBox.style.display = 'block';
+    };
+
+    GeoAddressInput.prototype.hideSuggest = function () {
+        if (this.suggestBox) {
+            this.suggestBox.style.display = 'none';
+        }
+    };
+
+    GeoAddressInput.prototype.choose = function (level, item) {
+        this.lockSync = true;
+
+        // Страна и регион приходят вместе с городом: иначе после выбора
+        // подсказки каскад оставался бы с пустыми верхними уровнями,
+        // и форма сохранила бы город без страны.
+        if (item.ancestors && item.ancestors.length) {
+            item.ancestors.forEach(function (ancestor) {
+                this.setValue(ancestor.level, ancestor.id, ancestor.text);
+            }, this);
+        }
+
+        this.setValue(level, item.id, item.text);
+
+        // выбор уровня сбрасывает всё, что ниже него
+        var index = this.levels.indexOf(level);
+        for (var i = index + 1; i < this.levels.length; i++) {
+            this.setValue(this.levels[i], '', '');
+        }
+
+        if (level === 'country') {
+            this.loadOptions('region', { country: item.id });
+            this.loadOptions('city', { country: item.id });
+        } else if (level === 'region') {
+            this.loadOptions('region', { country: this.selected.country || '' });
+            this.loadOptions('city', { region: item.id, country: this.selected.country || '' });
+        } else if (level === 'city') {
+            this.loadOptions('country', {});
+            this.loadOptions('region', { country: this.selected.country || '' });
+            this.loadOptions('street', { city: item.id });
+        } else if (level === 'street') {
+            this.loadOptions('city', { region: this.selected.region || '', country: this.selected.country || '' });
+            this.loadOptions('house', { street: item.id });
+        }
+
+        if (item.latitude !== null && item.latitude !== undefined && this.map) {
+            this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
+            this.map.setMarker(item.latitude, item.longitude);
+        }
+
+        this.quickInput.value = this.composeLabel();
+        this.lockSync = false;
+        this.refreshLabels();
+        this.notify();
+    };
+
+    GeoAddressInput.prototype.setValue = function (level, id, text) {
+        var field = this.fields[level];
+        if (!field) return;
+
+        if (id === '' || id === null) {
+            delete this.selected[level];
+        } else {
+            this.selected[level] = id;
+        }
+
+        if (field.input) {
+            if (field.input.tagName === 'SELECT') {
+                field.input.value = id === '' ? '' : String(id);
+            } else {
+                field.input.value = id === '' ? '' : String(id);
+            }
+        }
+
+        if (field.list) {
+            field.list.textContent = text || '';
+        }
+    };
+
+    GeoAddressInput.prototype.loadOptions = function (level, context) {
+        var self = this;
+        var field = this.fields[level];
+        if (!field) return;
+
+        var params = { q: '', limit: 500 };
+        assign(params, context);
+
+        fetch(this.options.suggestUrl + '/' + level + '?' + encode(params), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            self.renderOptions(level, (data && data.results) || []);
+        }).catch(function () {
+            self.renderOptions(level, []);
+        });
+    };
+
+    GeoAddressInput.prototype.renderOptions = function (level, results) {
+        var field = this.fields[level];
+        if (!field || !field.input || field.input.tagName !== 'SELECT') return;
+
+        var select = field.input;
+        var current = this.selected[level];
+
+        select.innerHTML = '';
+
+        var empty = document.createElement('option');
+        empty.value = '';
+        empty.textContent = '—';
+        select.appendChild(empty);
+
+        results.forEach(function (item) {
+            var option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.hint ? item.text + ' (' + item.hint + ')' : item.text;
+
+            if (item.latitude !== null && item.latitude !== undefined) {
+                option.setAttribute('data-lat', item.latitude);
+            }
+            if (item.longitude !== null && item.longitude !== undefined) {
+                option.setAttribute('data-lng', item.longitude);
+            }
+
+            select.appendChild(option);
+        });
+
+        if (current) {
+            select.value = String(current);
+        }
+    };
+
+    /* ---------------------------- каскад ---------------------------- */
+
+    GeoAddressInput.prototype.cascadeChanged = function (level) {
+        if (this.lockSync) return;
+
+        var field = this.fields[level];
+        if (!field || !field.input) return;
+
+        var value = field.input.value;
+        var text = '';
+
+        if (field.input.tagName === 'SELECT' && field.input.selectedIndex >= 0) {
+            text = field.input.options[field.input.selectedIndex].text;
+        }
+
+        this.setValue(level, value, text);
+
+        var index = this.levels.indexOf(level);
+        for (var i = index + 1; i < this.levels.length; i++) {
+            this.setValue(this.levels[i], '', '');
+        }
+
+        if (level === 'country' && value) {
+            this.loadOptions('region', { country: value });
+            this.loadOptions('city', { country: value });
+        } else if (level === 'region' && value) {
+            this.loadOptions('city', { region: value, country: this.selected.country || '' });
+        } else if (level === 'city' && value) {
+            this.loadOptions('street', { city: value });
+        } else if (level === 'street' && value) {
+            this.loadOptions('house', { street: value });
+        }
+
+        this.quickInput.value = this.composeLabel();
+        this.refreshLabels();
+
+        if (level === 'city' && value) {
+            var option = field.input.options[field.input.selectedIndex];
+            var lat = option ? option.getAttribute('data-lat') : null;
+            var lng = option ? option.getAttribute('data-lng') : null;
+
+            if (lat && lng && this.map) {
+                this.map.setCenter(parseFloat(lat), parseFloat(lng), 11);
+                this.map.setMarker(parseFloat(lat), parseFloat(lng));
+            }
+        }
+
+        this.notify();
+    };
+
+    /* -------------------------- разбор строки ----------------------- */
+
+    GeoAddressInput.prototype.resolveQuick = function () {
+        var self = this;
+        var address = this.quickInput.value.trim();
+
+        if (!address) return;
+
+        this.showSuggest(this.options.messages.loading, []);
+
+        fetch(this.options.resolveUrl + '?' + encode({ address: address }), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            self.hideSuggest();
+
+            if (!data || (!data.city && !data.street)) {
+                self.showSuggest(self.options.messages.empty, []);
+                return;
+            }
+
+            self.lockSync = true;
+
+            ['country', 'region', 'city', 'street', 'house'].forEach(function (level) {
+                if (data[level]) {
+                    self.setValue(level, data[level].id, data[level].text);
+                }
+            });
+
+            self.lockSync = false;
+
+            if (data.city) {
+                self.loadOptions('street', { city: data.city.id });
+            }
+            if (data.street) {
+                self.loadOptions('house', { street: data.street.id });
+            }
+
+            self.refreshLabels();
+            self.notify();
+            self.locateBySelected();
+        }).catch(function () {
+            self.showSuggest(self.options.messages.error, []);
+        });
+    };
+
+    /* ---------------------------- карта ----------------------------- */
+
+    GeoAddressInput.prototype.setPosition = function (lat, lng, userPick) {
+        var self = this;
+
+        this.element.setAttribute('data-position', lat + ',' + lng);
+
+        var latInput = this.element.querySelector('[data-role="latitude"]');
+        var lngInput = this.element.querySelector('[data-role="longitude"]');
+        var label = this.element.querySelector('[data-role="position-label"]');
+        var wrap = label ? label.parentNode : null;
+
+        var rounded = (Math.round(lat * 1e7) / 1e7) + ', ' + (Math.round(lng * 1e7) / 1e7);
+
+        if (latInput) latInput.value = (Math.round(lat * 1e7) / 1e7);
+        if (lngInput) lngInput.value = (Math.round(lng * 1e7) / 1e7);
+
+        if (label) label.textContent = rounded;
+        if (wrap) wrap.hidden = false;
+
+        if (this.map) {
+            this.map.setMarker(lat, lng);
+            if (userPick) this.map.setCenter(lat, lng, this.map.zoom);
+        }
+
+        if (userPick) {
+            this.locateByCoordinates(lat, lng);
+        }
+    };
+
+    GeoAddressInput.prototype.locateByCoordinates = function (lat, lng) {
+        var self = this;
+
+        fetch(this.options.nearbyUrl + '?' + encode({ lat: lat, lng: lng }), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            if (!data || !data.result) return;
+
+            // Подсказываем город, но не перебиваем уже выбранный:
+            // пользователь мог поставить точку на границе.
+            var status = self.element.querySelector('[data-role="position-hint"]');
+            if (status) {
+                status.textContent = data.result.text;
+            }
+        }).catch(function () {});
+    };
+
+    GeoAddressInput.prototype.locateBySelected = function () {
+        var city = this.fields.city;
+        if (!city || !city.input || !city.input.value) return;
+
+        var index = city.input.selectedIndex;
+        if (index < 0) return;
+
+        var node = city.input.options[index];
+        var lat = node.getAttribute('data-lat');
+        var lng = node.getAttribute('data-lng');
+
+        if (lat && lng && this.map) {
+            this.map.setCenter(parseFloat(lat), parseFloat(lng), 11);
+            this.map.setMarker(parseFloat(lat), parseFloat(lng));
+        }
+    };
+
+    GeoAddressInput.prototype.locate = function () {
+        var self = this;
+
+        if (!navigator.geolocation) return;
+
+        navigator.geolocation.getCurrentPosition(function (position) {
+            self.setPosition(position.coords.latitude, position.coords.longitude, true);
+            if (self.map) self.map.setCenter(position.coords.latitude, position.coords.longitude, 14);
+        });
+    };
+
+    /* --------------------------- служебное -------------------------- */
+
+    GeoAddressInput.prototype.composeLabel = function () {
+        var parts = [];
+
+        ['country', 'region', 'city', 'street', 'house'].forEach(function (level) {
+            var field = this.fields[level];
+            if (!field || !field.list) return;
+            var text = field.list.textContent;
+            if (text) parts.push(text);
+        }, this);
+
+        return parts.join(', ');
+    };
+
+    GeoAddressInput.prototype.refreshLabels = function () {
+        var self = this;
+
+        this.levels.forEach(function (level) {
+            var field = self.fields[level];
+            if (!field) return;
+
+            var value = self.selected[level];
+            if (!value) return;
+
+            if (field.input && field.input.tagName === 'SELECT') {
+                field.input.value = String(value);
+            }
+        });
+    };
+
+    GeoAddressInput.prototype.notify = function () {
+        var event = document.createEvent('CustomEvent');
+        event.initCustomEvent('geo:change', true, true, {
+            selected: this.selected,
+            label: this.composeLabel()
+        });
+        this.element.dispatchEvent(event);
+    };
+
+    GeoAddressInput.prototype.clear = function () {
+        var self = this;
+
+        this.levels.forEach(function (level) {
+            self.setValue(level, '', '');
+            var field = self.fields[level];
+            if (field && field.input && field.input.tagName === 'SELECT') {
+                field.input.value = '';
+            }
+        });
+
+        this.quickInput.value = '';
+        this.hideSuggest();
+        this.element.removeAttribute('data-position');
+
+        var latInput = this.element.querySelector('[data-role="latitude"]');
+        var lngInput = this.element.querySelector('[data-role="longitude"]');
+        if (latInput) latInput.value = '';
+        if (lngInput) lngInput.value = '';
+
+        var label = this.element.querySelector('[data-role="position-label"]');
+        if (label) {
+            label.textContent = '';
+            if (label.parentNode) label.parentNode.hidden = true;
+        }
+
+        if (this.map) this.map.setMarker(null, null);
+
+        this.notify();
+    };
+
+    GeoAddressInput.prototype.setSelected = function (values) {
+        for (var level in values) {
+            if (!Object.prototype.hasOwnProperty.call(values, level)) continue;
+            this.setValue(level, values[level].id, values[level].text);
+        }
+        this.quickInput.value = this.composeLabel();
+        this.notify();
+    };
+
+    /* ---------------------------- запуск ---------------------------- */
+
+    function boot() {
+        var nodes = document.querySelectorAll('[data-geo-address-input]');
+
+        Array.prototype.forEach.call(nodes, function (node) {
+            if (node.__geoAddressInput) return;
+
+            var config = {};
+            var raw = node.getAttribute('data-config');
+
+            if (raw) {
+                try {
+                    config = JSON.parse(raw);
+                } catch (e) {
+                    config = {};
+                }
+            }
+
+            node.__geoAddressInput = new GeoAddressInput(node, config);
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+
+    window.GeoAddressInput = GeoAddressInput;
+    window.GeoAddressMap = MapView;
+})(window, document);
+</script></body></html>

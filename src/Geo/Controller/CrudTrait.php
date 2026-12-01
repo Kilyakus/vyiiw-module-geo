@@ -1,0 +1,175 @@
+<?php
+
+/*
+ * This file is part of the kilyakus/vyiiw-module-geo project.
+ *
+ * (c) Kilyakus <https://github.com/Kilyakus>
+ *
+ * For the full copyright and license information, please view
+ * the LICENSE.md file that was distributed with this source code.
+ */
+
+namespace vyiiw\geo\Controller;
+
+use Yii;
+use yii\web\Response;
+
+/**
+ * Одинаковые действия для справочников: список, просмотр, создание,
+ * изменение, удаление.
+ *
+ * Пять почти одинаковых контроллеров в оригинале отличались копипастой
+ * на 90%. Наследнику нужно определить три вещи:
+ *
+ *  - [[modelClass()]];
+ *  - [[searchClass()]];
+ *  - [[viewPath()]] — каталог шаблонов (`admin/country` и т. д.).
+ */
+trait CrudTrait
+{
+    /**
+     * Класс модели.
+     *
+     * @return string
+     */
+    abstract protected function modelClass();
+
+    /**
+     * Класс поиска.
+     *
+     * @return string
+     */
+    abstract protected function searchClass();
+
+    /**
+     * Список.
+     *
+     * @return string
+     */
+    public function actionIndex()
+    {
+        $searchClass = $this->searchClass();
+        $search = new $searchClass();
+
+        return $this->render('index', [
+            'searchModel' => $search,
+            'dataProvider' => $search->search(Yii::$app->request->queryParams),
+        ]);
+    }
+
+    /**
+     * Просмотр.
+     *
+     * @param int $id
+     *
+     * @return string
+     */
+    public function actionView($id)
+    {
+        return $this->render('view', [
+            'model' => $this->findModel($this->modelClass(), $id),
+        ]);
+    }
+
+    /**
+     * Создание.
+     *
+     * @return string|Response
+     */
+    public function actionCreate()
+    {
+        $class = $this->modelClass();
+        $model = new $class();
+
+        if ($this->populate($model) && $model->save()) {
+            Yii::$app->session->setFlash('success', Yii::t('geo', 'Record created.'));
+
+            return $this->redirectAfterSave($model);
+        }
+
+        return $this->render('update', [
+            'model' => $model,
+        ]);
+    }
+
+    /**
+     * Изменение.
+     *
+     * @param int $id
+     *
+     * @return string|Response
+     */
+    public function actionUpdate($id)
+    {
+        $model = $this->findModel($this->modelClass(), $id);
+
+        if ($this->populate($model) && $model->save()) {
+            Yii::$app->session->setFlash('success', Yii::t('geo', 'Changes saved.'));
+
+            return $this->redirectAfterSave($model);
+        }
+
+        return $this->render('update', [
+            'model' => $model,
+        ]);
+    }
+
+    /**
+     * Удаление.
+     *
+     * @param int $id
+     *
+     * @return Response
+     */
+    public function actionDelete($id)
+    {
+        $model = $this->findModel($this->modelClass(), $id);
+
+        try {
+            $model->delete();
+            Yii::$app->session->setFlash('success', Yii::t('geo', 'Record deleted.'));
+        } catch (\yii\db\IntegrityException $e) {
+            // RESTRICT на внешних ключах: запись используют — не даём снести
+            Yii::$app->session->setFlash('error', Yii::t('geo', 'Cannot delete: the record is in use.'));
+        } catch (\Throwable $e) {
+            Yii::$app->session->setFlash('error', $e->getMessage());
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    /**
+     * Загрузить данные формы в модель.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return bool true, если был POST и модель приняла данные
+     */
+    protected function populate($model)
+    {
+        $request = Yii::$app->request;
+
+        if (!$request->isPost) {
+            return false;
+        }
+
+        $model->load($request->post());
+
+        return true;
+    }
+
+    /**
+     * Куда уйти после сохранения.
+     *
+     * Остаёмся на форме редактирования: администратор обычно правит
+     * запись подряд, и возврат в список заставляет искать её заново.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return Response
+     */
+    protected function redirectAfterSave($model)
+    {
+        return $this->redirect(['update', 'id' => $model->getPrimaryKey()]);
+    }
+}
