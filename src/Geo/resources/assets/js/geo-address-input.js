@@ -456,6 +456,10 @@
         this.buttonClear = this.element.querySelector('[data-role="clear"]');
         this.mapBox = this.element.querySelector('[data-role="map"]');
 
+        // Улица/дом, пришедшие из OSM по обратному поиску: записи ещё нет
+        // в справочнике, поэтому в select её может не быть.
+        this.editing = {};
+
         this.element.querySelectorAll('[data-role="field"]').forEach(function (node) {
             var level = node.getAttribute('data-level');
             var input = node.querySelector('input, select');
@@ -697,6 +701,10 @@
         var index = this.levels.indexOf(level);
         for (var i = index + 1; i < this.levels.length; i++) {
             this.setValue(this.levels[i], '', '');
+
+            if (this.editing) {
+                delete this.editing[this.levels[i]];
+            }
         }
 
         if (level === 'country') {
@@ -750,8 +758,10 @@
         var self = this;
 
         var ready = {
-            street: !!this.selected.city,
-            house: !!this.selected.street
+            // улица и дом могли прийти из OSM без города — тогда значение
+            // есть, но city_id нет; выключать селект в этом случае нельзя
+            street: !!this.selected.city || !!(this.editing && this.editing.street),
+            house: !!this.selected.street || !!(this.editing && this.editing.house)
         };
 
         Object.keys(this.fields).forEach(function (level) {
@@ -1046,7 +1056,13 @@
      * @return string
      */
     GeoAddressInput.prototype.guessLevel = function () {
-        if (this.selected.street) return 'house';
+        // Улица и дом могли прийти из OSM, когда в базе их ещё нет:
+        // в selected их не будет, но адрес уже заполнен — иначе поиск
+        // продолжал бы искать дома вместо улиц.
+        var hasStreet = !!this.selected.street || !!(this.editing && this.editing.street);
+        var hasHouse = !!this.selected.house || !!(this.editing && this.editing.house);
+
+        if (hasStreet) return 'house';
         if (this.selected.city) return 'street';
         if (this.selected.region) return 'city';
 
@@ -1217,28 +1233,13 @@
 
             var hint = self.element.querySelector('[data-role="position-hint"]');
 
-            if (data.city) {
-                // город есть в нашей базе — подставляем его в каскад,
-                // чтобы форма знала city_id
-                self.setValue('city', data.city.id, data.city.text);
-
-                if (data.city.region) {
-                    self.loadOptions('region', {});
-                }
-
-                self.quickInput.value = self.composeLabel();
-                self.refreshLabels();
-                self.notify();
-
-                if (hint) {
-                    hint.textContent = data.city.text +
-                        (data.city.distance !== undefined ? ' · ' + data.city.distance + ' km' : '');
-                }
-
+            // Город может быть null (его нет в справочнике), но улица и дом
+            // из OSM всё равно приходят — их тоже надо показать.
+            if (data.city || data.street || data.house) {
+                self.applyReverse(data);
                 return;
             }
 
-            // города нет — показываем адрес из OpenStreetMap как подсказку
             if (data.address) {
                 var label = data.address.displayName || '';
 
@@ -1253,6 +1254,151 @@
                 hint.textContent = '';
             }
         }).catch(function () {});
+    };
+
+    /**
+     * Заполнить каскад по ответу /geo/suggest/reverse.
+     *
+     * Ответ приходит цепочкой: город из своей базы плюс улица и дом —
+     * либо найденные в базе (есть id), либо из OpenStreetMap (id = null,
+     * запись ещё не заведена).
+     *
+     * @param {object} data
+     */
+    GeoAddressInput.prototype.applyReverse = function (data) {
+        var self = this;
+
+        this.lockSync = true;
+
+        var city = data.city || null;
+        var countryId = city && city.country_id ? city.country_id : null;
+        var regionId = city && city.region_id ? city.region_id : null;
+
+        var setStreetAndHouse = function () {
+            // сначала запоминаем, что пришло из OSM: updateEnabled() внутри
+            // putPlace уже смотрит на editing, чтобы включить селекты
+            self.editing = {street: data.street, house: data.house};
+
+            if (data.street) {
+                self.putPlace('street', data.street);
+            }
+
+            if (data.house) {
+                self.putPlace('house', data.house);
+            }
+
+            self.updateEnabled();
+            self.refreshLabels();
+            self.quickInput.value = self.composeLabel();
+            self.lockSync = false;
+            self.notify();
+        };
+
+        var chain = function () {
+            if (!city || !city.id) {
+                // города в справочнике нет: улицу и дом всё равно показываем,
+                // но привязать их к city_id пока не к чему
+                delete self.selected.city;
+                self.updateEnabled();
+                setStreetAndHouse();
+                return;
+            }
+
+            // сначала город, затем его улицы — по ним улица и дом встанут
+            // в select со своим значением
+            self.setValue('city', city.id, city.text);
+            self.loadOptions('street', { city: city.id }, setStreetAndHouse);
+        };
+
+        if (!countryId) {
+            chain();
+            return;
+        }
+
+        this.loadOptions('country', {}, function () {
+            self.setValue('country', countryId, city.country || self.textOfOption('country', countryId));
+
+            if (!regionId) {
+                chain();
+                return;
+            }
+
+            self.loadOptions('region', { country: countryId }, function () {
+                self.setValue('region', regionId, city.region || self.textOfOption('region', regionId));
+                chain();
+            });
+        });
+    };
+
+    /**
+     * Значение для select: id из базы или временный ключ для записи из OSM.
+     *
+     * У найденной в OSM улицы id ещё нет, но select должен показать её
+     * название. Временный ключ держится только в браузере и помечается в
+     * data-* — при сохранении он всё равно не уйдёт как id из базы.
+     *
+     * @param {string} level
+     * @param {object} place {id, text}
+     *
+     * @return {string|number}
+     */
+    GeoAddressInput.prototype.putPlace = function (level, place) {
+        var field = this.fields[level];
+
+        if (!field || !field.input || field.input.tagName !== 'SELECT' || !place) return;
+
+        var select = field.input;
+        var text = this.labelOfPlace(place);
+        var value = place.id ? String(place.id) : '__osm';
+
+        // Запись из OSM в справочнике ещё не заведена: значения нет среди
+        // option, и браузер молча сбросил бы выбор. Добавляем его сами —
+        // значение '__osm' дальше в id из базы не попадёт.
+        var exists = false;
+
+        for (var i = 0; i < select.options.length; i++) {
+            if (select.options[i].value === value) {
+                exists = true;
+                break;
+            }
+        }
+
+        if (!exists) {
+            var option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            option.setAttribute('data-label', text);
+            option.setAttribute('data-source', place.source || 'osm');
+
+            if (place.latitude !== null && place.latitude !== undefined) {
+                option.setAttribute('data-lat', place.latitude);
+            }
+            if (place.longitude !== null && place.longitude !== undefined) {
+                option.setAttribute('data-lng', place.longitude);
+            }
+
+            select.appendChild(option);
+        }
+
+        select.value = value;
+        this.setValue(level, value, text);
+        this.updateEnabled();
+    };
+
+    /**
+     * Подпись места из ответа reverse.
+     *
+     * @param {object} place
+     *
+     * @return {string}
+     */
+    GeoAddressInput.prototype.labelOfPlace = function (place) {
+        if (!place) return '';
+
+        var text = place.text || '';
+
+        // у дома подпись — номер, у улицы — название без хвоста «(город)»
+        return String(text).replace(/\s*\([^()]*\)\s*$/, '');
     };
 
     GeoAddressInput.prototype.locateByCoordinates = function (lat, lng) {
@@ -1311,13 +1457,25 @@
 
     GeoAddressInput.prototype.composeLabel = function () {
         var parts = [];
+        var self = this;
 
         ['country', 'region', 'city', 'street', 'house'].forEach(function (level) {
-            var field = this.fields[level];
+            var field = self.fields[level];
+
             if (!field || !field.list) return;
+
             var text = field.list.textContent;
+
+            // Улица и дом могли прийти из OSM: в селекте их ещё нет, но в
+            // строке адреса они должны быть. Берём подпись из ответа —
+            // она всегда короче текста option (у дома это номер, а не
+            // «Екатеринбург, улица Ленина, 1»).
+            if (self.editing && self.editing[level]) {
+                text = self.labelOfPlace(self.editing[level]);
+            }
+
             if (text) parts.push(text);
-        }, this);
+        });
 
         return parts.join(', ');
     };
@@ -1357,6 +1515,10 @@
                 field.input.value = '';
             }
         });
+
+        // без этого после клика по карте «Очистить» оставляло уровень
+        // поиска на доме: улицы и дома в selected уже нет, а editing — да
+        this.editing = {};
 
         this.quickInput.value = '';
         this.hideSuggest();

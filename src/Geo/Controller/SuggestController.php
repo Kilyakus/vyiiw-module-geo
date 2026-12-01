@@ -14,6 +14,8 @@ namespace vyiiw\geo\Controller;
 use vyiiw\geo\Contract\GeocoderInterface;
 use vyiiw\geo\Dto\GeocodeResult;
 use vyiiw\geo\Model\City;
+use vyiiw\geo\Model\House;
+use vyiiw\geo\Model\Street;
 use vyiiw\geo\Service\LocalityResolver;
 use Yii;
 use yii\base\InvalidConfigException;
@@ -368,33 +370,38 @@ class SuggestController extends Controller
         $response = [
             'latitude' => $lat,
             'longitude' => $lng,
-            'city' => $city !== null ? [
-                'id' => (int) $city->id,
-                'text' => $city->getDisplayName(),
-                'latitude' => (float) $city->latitude,
-                'longitude' => (float) $city->longitude,
-                'distance' => round((float) $city->getComputed('distance', 0), 2),
-                'region' => $city->region !== null ? $city->region->getDisplayName() : null,
-                'country' => $city->country !== null ? $city->country->getDisplayName() : null,
-            ] : null,
+            'city' => $this->packCity($city),
+            'street' => null,
+            'house' => null,
             'address' => null,
             'source' => $city !== null ? 'local' : null,
         ];
 
-        if ($city !== null) {
+        // Город из своей базы не отменяет улицу и дом: клик рядом с домом
+        // должен заполнить всю цепочку, а не только город. Раньше здесь
+        // стоял ранний return, и селекты Street/House оставались пустыми,
+        // хотя справа OSM показывал «…, Carrer de los Montesinos, 77».
+        $geocoder = Yii::createObject(GeocoderInterface::class);
+
+        if (!$geocoder->isEnabled()) {
             return $this->json($response);
         }
 
-        $geocoder = Yii::createObject(GeocoderInterface::class);
+        $found = $geocoder->reverse($lat, $lng);
 
-        if ($geocoder->isEnabled()) {
-            $found = $geocoder->reverse($lat, $lng);
-
-            if ($found instanceof GeocodeResult) {
-                $response['address'] = $found->toArray();
-                $response['source'] = 'osm';
-            }
+        if (!$found instanceof GeocodeResult) {
+            return $this->json($response);
         }
+
+        $response['source'] = 'osm';
+
+        // Адрес — то, что показать человеку (правая панель).
+        $response['address'] = $found->toArray();
+
+        // Улица и дом: сначала ищем уже заведённые записи, чтобы клик не
+        // плодил дубли, и только потом берём то, что пришло из OSM.
+        $response['street'] = $this->nearbyStreet($found, $city);
+        $response['house'] = $this->nearbyHouse($found, $response['street']);
 
         return $this->json($response);
     }
@@ -470,6 +477,143 @@ class SuggestController extends Controller
         }
 
         return $this->json(['results' => $results]);
+    }
+
+    /**
+     * Город для JSON.
+     *
+     * @param \vyiiw\geo\Model\City|null $city
+     *
+     * @return array|null
+     */
+    protected function packCity($city)
+    {
+        if ($city === null) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $city->id,
+            'text' => $city->getDisplayName(),
+            'latitude' => (float) $city->latitude,
+            'longitude' => (float) $city->longitude,
+            'distance' => round((float) $city->getComputed('distance', 0), 2),
+            'region' => $city->region !== null ? $city->region->getDisplayName() : null,
+            'country' => $city->country !== null ? $city->country->getDisplayName() : null,
+            'region_id' => $city->region_id !== null ? (int) $city->region_id : null,
+            'country_id' => (int) $city->country_id,
+        ];
+    }
+
+    /**
+     * Улица возле найденной точки.
+     *
+     * Сначала своя база: если улица уже заведена, селект должен выбрать
+     * именно её, а не создать вторую с тем же названием. Имя из OSM
+     * («Carrer de los Montesinos») в базу не пишется — для этого есть
+     * импорт по явной команде; здесь нужен только ответ странице.
+     *
+     * @param GeocodeResult                   $found
+     * @param \vyiiw\geo\Model\City|null    $city
+     *
+     * @return array|null
+     */
+    protected function nearbyStreet(GeocodeResult $found, $city)
+    {
+        if ($found->street === null) {
+            return null;
+        }
+
+        $name = trim((string) $found->street);
+
+        if ($city !== null) {
+            $street = Street::find()
+                ->active()
+                ->whereCity($city->id)
+                ->andWhere(['like', 'name', $name])
+                ->one();
+
+            if ($street !== null) {
+                return $this->packPlace($street, $street->getDisplayName());
+            }
+        }
+
+        return [
+            'id' => null,
+            'text' => $name,
+            'latitude' => $found->latitude,
+            'longitude' => $found->longitude,
+            'city_id' => $city !== null ? (int) $city->id : null,
+            'source' => 'osm',
+        ];
+    }
+
+    /**
+     * Дом возле найденной точки.
+     *
+     * @param GeocodeResult $found
+     * @param array|null    $street
+     *
+     * @return array|null
+     */
+    protected function nearbyHouse(GeocodeResult $found, $street)
+    {
+        if ($found->house === null) {
+            return null;
+        }
+
+        $number = trim((string) $found->house);
+
+        if ($street !== null && !empty($street['id'])) {
+            $house = House::find()
+                ->active()
+                ->whereStreet($street['id'])
+                ->whereNumber($number)
+                ->one();
+
+            if ($house !== null) {
+                // подпись — только номер: улица и город уже стоят выше в
+                // строке адреса, полное имя дало бы их повтор
+                $text = trim((string) $house->number);
+
+                if ($house->building !== null && $house->building !== '') {
+                    $text .= ', ' . $house->building;
+                }
+
+                return $this->packPlace($house, $text);
+            }
+        }
+
+        return [
+            'id' => null,
+            'text' => $number,
+            'latitude' => $found->latitude,
+            'longitude' => $found->longitude,
+            'street_id' => $street !== null && !empty($street['id']) ? (int) $street['id'] : null,
+            'source' => 'osm',
+        ];
+    }
+
+    /**
+     * Сущность справочника для JSON: id, подпись, координаты.
+     *
+     * @param \yii\db\ActiveRecord $model
+     * @param string                 $text
+     *
+     * @return array
+     */
+    protected function packPlace($model, $text)
+    {
+        $lat = isset($model->latitude) && $model->latitude !== null ? (float) $model->latitude : null;
+        $lng = isset($model->longitude) && $model->longitude !== null ? (float) $model->longitude : null;
+
+        return [
+            'id' => (int) $model->getPrimaryKey(),
+            'text' => (string) $text,
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'source' => 'local',
+        ];
     }
 
     /**

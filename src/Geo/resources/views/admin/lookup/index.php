@@ -308,7 +308,14 @@ $js = <<<JS
         var data = new URLSearchParams();
 
         node.querySelectorAll('select[name], input[type=hidden][name]').forEach(function (field) {
-            if (field.value !== '') data.append(field.name, field.value);
+            if (field.value === '') return;
+
+            // '__osm' — временное значение для записи из OpenStreetMap,
+            // которой ещё нет в справочнике. Как id она не годится:
+            // сервер искал бы несуществующую запись и отвечал «Nothing found».
+            if (field.value === '__osm') return;
+
+            data.append(field.name, field.value);
         });
 
         var quick = node.querySelector('[data-role="quick-input"]');
