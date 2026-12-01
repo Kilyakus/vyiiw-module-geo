@@ -84,15 +84,14 @@ class LatinAliasBehavior extends Behavior
             // русское название в латинице — то, что человек наберёт
             // в английской раскладке: «Nizhnevartovsk»
             if (!Transliterator::isLatin($name)) {
-                $names[] = Transliterator::toLatin($name);
-            }
+                $latin = Transliterator::toLatin($name);
 
-            // name_en, если его кто-то заполнил: «Saint Petersburg»
-            // транслитерацией не получается, это отдельное название
-            $en = trim((string) $owner->getAttribute('name_en'));
-
-            if ($en !== '') {
-                $names[] = $en;
+                // перевод названия уже есть — транслит только шумит:
+                // «Yekaterinburg» переведён вручную, а «ekaterinburg»
+                // рядом с ним в поиске ничего не добавляет
+                if (!isset(Alias::nameTranslations($this->entity, (int) $owner->id)['en'])) {
+                    $names[] = $latin;
+                }
             }
 
             if ($names !== []) {

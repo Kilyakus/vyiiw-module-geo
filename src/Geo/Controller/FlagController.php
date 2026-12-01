@@ -1,0 +1,87 @@
+<?php
+
+/*
+ * This file is part of the kilyakus/vyiiw-module-geo project.
+ *
+ * (c) Kilyakus <https://github.com/Kilyakus>
+ *
+ * For the full copyright and license information, please view
+ * the LICENSE.md file that was distributed with this source code.
+ */
+
+namespace vyiiw\geo\Controller;
+
+use vyiiw\geo\Helper\Flag;
+use Yii;
+use yii\web\Controller;
+use yii\web\NotFoundHttpException;
+use yii\web\Response;
+
+/**
+ * Отдача SVG-флага по коду страны.
+ *
+ * `GET /geo/flag/ru` → `image/svg+xml`, `GET /geo/flag/TEST` → 404.
+ *
+ * ---------------------------------------------------------------------------
+ * Зачем отдельный маршрут, а не публикация каталога
+ * ---------------------------------------------------------------------------
+ * Каталог флагов лежит внутри пакета. Отдавать его напрямую из `vendor/`
+ * нельзя — оттуда читается весь код модуля. `AssetManager::publish()`
+ * копирует файлы в `assets/`, но копирует **все** 249 файлов при первом
+ * же обращении, даже если странице нужен один флаг: 2,3 МБ на диск ради
+ * превью одного кода.
+ *
+ * Здесь файл читается из пакета точечно, а на диск не пишется ничего.
+ * Кеш — на стороне браузера: имя флага совпадает с кодом страны, поэтому
+ * `immutable` безопасен (файл не меняется, пока не обновится пакет).
+ *
+ * ---------------------------------------------------------------------------
+ * Публичность
+ * ---------------------------------------------------------------------------
+ * Флаги не секретны и не зависят от прав: страна и так видна в подсказках.
+ * Поэтому контроллер не наследует админскую проверку — иначе превью в
+ * форме не работало бы у редактора без прав на модуль.
+ */
+class FlagController extends Controller
+{
+    /**
+     * Данные не меняются, CSRF не нужен.
+     *
+     * @var bool
+     */
+    public $enableCsrfValidation = false;
+
+    /**
+     * Флаг по коду страны.
+     *
+     * Код принимается и в пути (`/geo/flag/ru`), и параметром
+     * (`/geo/flag/render?code=ru`) — второй вариант используют превью в
+     * админке, где код берётся из поля ввода.
+     *
+     * @param string|null $code
+     *
+     * @return Response
+     *
+     * @throws NotFoundHttpException флага нет
+     */
+    public function actionRender($code = null)
+    {
+        $code = $code !== null ? $code : Yii::$app->request->get('code');
+        $svg = Flag::svg($code);
+
+        if ($svg === null) {
+            throw new NotFoundHttpException(Yii::t('geo', 'Unknown country code.'));
+        }
+
+        $response = Yii::$app->response;
+        $response->format = Response::FORMAT_RAW;
+        $response->headers->set('Content-Type', 'image/svg+xml; charset=UTF-8');
+
+        // имя файла = код страны: содержимое меняется только вместе с
+        // версией пакета, поэтому агрессивный кеш безопасен
+        $response->headers->set('Cache-Control', 'public, max-age=2592000, immutable');
+        $response->data = $svg;
+
+        return $response;
+    }
+}

@@ -59,6 +59,17 @@ class Alias extends ActiveRecord
     public const SOURCE_AUTO = 'auto';
 
     /**
+     * @var string перевод самого названия на другой язык (не синоним)
+     *
+     * Отличие от [[SOURCE_MANUAL]]: синоним — другое имя того же объекта
+     * («Екб», «Питер»), а запись этого источника — то же имя на другом
+     * языке («Yekaterinburg», «Munich»). В админке они разведены по
+     * разным полям: синонимы — в «Синонимы», название — во вкладках
+     * языков под полем «Название».
+     */
+    public const SOURCE_NAME = 'name';
+
+    /**
      * {@inheritdoc}
      */
     public static function tableName()
@@ -93,7 +104,7 @@ class Alias extends ActiveRecord
             [['name'], 'trim'],
             [['name'], 'string', 'max' => 255],
             [['language'], 'string', 'max' => 8],
-            [['source'], 'in', 'range' => [self::SOURCE_MANUAL, self::SOURCE_OSM, self::SOURCE_AUTO]],
+            [['source'], 'in', 'range' => array_keys(self::sourceList())],
             [['source'], 'default', 'value' => self::SOURCE_MANUAL],
             [['name_normalized'], 'string', 'max' => 255],
             [
@@ -168,6 +179,26 @@ class Alias extends ActiveRecord
     {
         $this->name = trim((string) $this->name);
         $this->name_normalized = GeoModel::normalize($this->name);
+    }
+
+    /**
+     * Все источники записи: значение => подпись.
+     *
+     * Один список на валидатор, админку и документацию. Раньше значения
+     * были перечислены прямо в `rules()`, и новый источник (`name` —
+     * перевод названия) молча отбраковывался валидатором: запись не
+     * сохранялась, ошибок не было.
+     *
+     * @return array<string, string>
+     */
+    public static function sourceList()
+    {
+        return [
+            self::SOURCE_MANUAL => Yii::t('geo', 'Entered manually'),
+            self::SOURCE_OSM => Yii::t('geo', 'Imported from OpenStreetMap'),
+            self::SOURCE_AUTO => Yii::t('geo', 'Automatic (transliteration)'),
+            self::SOURCE_NAME => Yii::t('geo', 'Name in another language'),
+        ];
     }
 
     /**
@@ -293,8 +324,9 @@ class Alias extends ActiveRecord
                 continue;
             }
 
-            // автоматические (латиница) и импортированные (OSM) не
-            // трогаем: администратор их не видел в поле и не удалял
+            // всё, кроме ручного, не трогаем: автоматические (латиница),
+            // импортированные (OSM) и переводы названия администратор
+            // в этом поле не видел и не удалял
             if ($alias->source !== self::SOURCE_MANUAL) {
                 continue;
             }
@@ -306,6 +338,98 @@ class Alias extends ActiveRecord
         $added = self::sync($entity, $entityId, $names, null, self::SOURCE_MANUAL);
 
         return ['added' => $added, 'removed' => $removed];
+    }
+
+    /**
+     * Переводы названия по языкам: «en» => «Yekaterinburg».
+     *
+     * Только [[SOURCE_NAME]]: синонимы и латиница в переводы не попадают,
+     * иначе вкладка «en» показывала бы «Екб» и «ekaterinburg».
+     *
+     * @param string $entity
+     * @param int    $entityId
+     *
+     * @return array<string, string>
+     */
+    public static function nameTranslations($entity, $entityId)
+    {
+        $rows = self::find()
+            ->forEntity($entity, $entityId)
+            ->andWhere(['source' => self::SOURCE_NAME])
+            ->orderBy(['id' => SORT_ASC])
+            ->all();
+
+        $out = [];
+
+        foreach ($rows as $row) {
+            if ($row->language === null || $row->language === '') {
+                continue;
+            }
+
+            $out[(string) $row->language] = (string) $row->name;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Записать переводы названия, не трогая синонимы и латиницу.
+     *
+     * Пустое значение удаляет перевод языка: администратор очистил
+     * вкладку — значит, перевода на этот язык нет. Язык основного
+     * названия (`$baseLanguage`) не хранится вовсе: оно и так лежит в
+     * колонке `name` таблицы, дублировать его в `geo_alias` незачем.
+     *
+     * @param string                $entity
+     * @param int                   $entityId
+     * @param array<string, string> $values       «en» => «Yekaterinburg»
+     * @param string|null           $baseLanguage язык колонки `name`
+     *
+     * @return void
+     */
+    public static function replaceNameTranslations($entity, $entityId, array $values, $baseLanguage = null)
+    {
+        $entityId = (int) $entityId;
+
+        // текущие переводы: по ним понимаем, какие языки надо снять
+        $existing = [];
+
+        foreach (self::find()->forEntity($entity, $entityId)->andWhere(['source' => self::SOURCE_NAME])->all() as $row) {
+            $existing[(string) $row->language] = $row;
+        }
+
+        foreach ($values as $language => $value) {
+            $language = trim((string) $language);
+            $value = trim((string) $value);
+
+            // основной язык живёт в колонке `name`, не в переводах
+            if ($language === '' || ($baseLanguage !== null && $language === $baseLanguage)) {
+                continue;
+            }
+
+            if ($value === '') {
+                if (isset($existing[$language])) {
+                    $existing[$language]->delete();
+                }
+
+                continue;
+            }
+
+            if (isset($existing[$language])) {
+                $existing[$language]->name = $value;
+                $existing[$language]->save();
+
+                continue;
+            }
+
+            $row = new self();
+            $row->entity = $entity;
+            $row->entity_id = $entityId;
+            $row->name = $value;
+            $row->language = $language;
+            $row->source = self::SOURCE_NAME;
+            $row->save();
+        }
     }
 
     /**
@@ -323,6 +447,12 @@ class Alias extends ActiveRecord
 
         if ($source !== null) {
             $query->andWhere(['source' => $source]);
+        } else {
+            // без явного источника переводы названия не выдаём: они лежат
+            // в той же таблице, но синонимами не являются. Иначе «Island»
+            // (перевод «Исландии») попадал в поле «Синонимы» и уезжал
+            // обратно в базу ручным синонимом при первом же сохранении.
+            $query->andWhere(['not', ['source' => self::SOURCE_NAME]]);
         }
 
         $rows = $query->all();

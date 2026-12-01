@@ -38,7 +38,6 @@ class m000000_000002_create_region_table extends Migration
                 // ISO 3166-2: RU-SVE, RU-MOW
                 'code' => $this->string(16),
                 'name' => $this->string(255)->notNull(),
-                'name_en' => $this->string(255),
                 // administrative | district | municipality | other
                 'type' => $this->string(32)->notNull()->defaultValue('administrative'),
                 'latitude' => $this->decimal(10, 7),

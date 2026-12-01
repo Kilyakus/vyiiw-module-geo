@@ -12,6 +12,7 @@
 namespace vyiiw\geo\Model;
 
 use vyiiw\geo\Behavior\LatinAliasBehavior;
+use vyiiw\geo\Model\Alias;
 use vyiiw\geo\Helper\TableNameHelper;
 use Yii;
 use yii\behaviors\TimestampBehavior;
@@ -174,11 +175,6 @@ abstract class GeoModel extends ActiveRecord
             $rules[] = [['name'], 'string', 'max' => 255];
         }
 
-        if (in_array('name_en', $columns, true)) {
-            $rules[] = [['name_en'], 'trim'];
-            $rules[] = [['name_en'], 'string', 'max' => 255];
-        }
-
         if (in_array('latitude', $columns, true)) {
             $rules[] = [['latitude'], 'number', 'min' => -90, 'max' => 90];
         }
@@ -210,7 +206,6 @@ abstract class GeoModel extends ActiveRecord
 
         $optional = [
             'code' => Yii::t('geo', 'Code'),
-            'name_en' => Yii::t('geo', 'Name (English)'),
             'type' => Yii::t('geo', 'Type'),
             'postal_code' => Yii::t('geo', 'Postal code'),
             'latitude' => Yii::t('geo', 'Latitude'),
@@ -234,7 +229,12 @@ abstract class GeoModel extends ActiveRecord
     }
 
     /**
-     * Название для показа: `name`, если заполнено, иначе `name_en`.
+     * Название для показа.
+     *
+     * Колонки `name_en` больше нет: английское название — это перевод
+     * (`geo_alias.source = 'name'`, язык `en`), а поле формы — вкладка
+     * языка. Показывать перевод в списках вместо основного названия
+     * неправильно: админка ведётся на языке администратора.
      *
      * В оригинале каждый класс имел свой `getName()` с `Json::decode($data)`
      * и падал, если `data` пустой или не JSON.
@@ -243,13 +243,7 @@ abstract class GeoModel extends ActiveRecord
      */
     public function getDisplayName()
     {
-        $name = trim((string) $this->getAttribute('name'));
-
-        if ($name !== '') {
-            return $name;
-        }
-
-        return trim((string) $this->getAttribute('name_en'));
+        return trim((string) $this->getAttribute('name'));
     }
 
     /**
@@ -311,6 +305,40 @@ abstract class GeoModel extends ActiveRecord
     public static function searchByName($name)
     {
         return static::find()->andWhere(['like', 'name', trim((string) $name)]);
+    }
+
+    /**
+     * Удаление записи вместе с её синонимами.
+     *
+     * `geo_alias` — полиморфная таблица (entity + entity_id), внешний ключ
+     * на неё поставить нельзя: одна таблица ссылается на пять разных. Без
+     * явной чистки строки остаются сиротами и продолжают находиться
+     * поиском: удалённая страна «Тестландия» всплывает по синониму
+     * «Testland» и ведёт в никуда.
+     *
+     * Удаление выполняется в [[beforeDelete()]], а не в afterDelete:
+     * если сам `DELETE` упадёт на ограничении внешнего ключа (регион
+     * используется городом), синонимы не должны исчезнуть раньше записи.
+     * Ошибка `DELETE` откатит транзакцию вызывающего кода вместе с чисткой.
+     *
+     * {@inheritdoc}
+     */
+    public function beforeDelete()
+    {
+        if (!parent::beforeDelete()) {
+            return false;
+        }
+
+        $entity = static::aliasEntity();
+
+        if ($entity !== null && $this->getPrimaryKey() !== null) {
+            Alias::deleteAll([
+                'entity' => $entity,
+                'entity_id' => (int) $this->getPrimaryKey(),
+            ]);
+        }
+
+        return true;
     }
 
     /**

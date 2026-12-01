@@ -45,7 +45,6 @@ class m000000_000003_create_city_table extends Migration
                 'rgt' => $this->integer()->notNull(),
                 'depth' => $this->integer()->notNull()->defaultValue(0),
                 'name' => $this->string(255)->notNull(),
-                'name_en' => $this->string(255),
                 // city | town | village | hamlet | district | locality | other
                 'type' => $this->string(32)->notNull()->defaultValue('city'),
                 'postal_code' => $this->string(16),

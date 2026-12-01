@@ -39,7 +39,6 @@ class StreetQuery extends GeoQuery
         $or = [
             'or',
             ['like', 'name', $term],
-            ['like', 'name_en', $term],
         ];
 
         // «Yekaterinburg», «Alexandr», «Shcholkovo» — другие привычные

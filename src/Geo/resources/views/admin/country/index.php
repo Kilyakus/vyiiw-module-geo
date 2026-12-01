@@ -12,6 +12,8 @@
  * @var yii\data\ActiveDataProvider $dataProvider
  */
 
+use vyiiw\geo\Data\Continents;
+use vyiiw\geo\Helper\Flag;
 use vyiiw\geo\Helper\GeoUrl;
 use yii\bootstrap5\BootstrapIconAsset;
 use yii\grid\ActionColumn;
@@ -30,6 +32,14 @@ BootstrapIconAsset::register($this);
 
 <?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
 
+<?php
+/*
+ * Сколько флагов на странице: по этому числу Helper\Flag решает, рисовать
+ * SVG инлайном или ссылкой. Берём размер страницы, а не общее число стран:
+ * GridView отдаёт одну страницу.
+ */
+$total = (int) $dataProvider->getPagination()->getPageSize();
+?>
 <?php Pjax::begin() ?>
 <div class="table-responsive">
     <?= GridView::widget([
@@ -46,21 +56,34 @@ BootstrapIconAsset::register($this);
             [
                 'attribute' => 'name',
                 'format' => 'raw',
-                'value' => function ($model) {
-                    return Html::a(
+                'value' => function ($model) use ($total) {
+                    // флаг — по ISO-коду: отдельной колонки в базе нет,
+                    // файл называется так же, как `geo_country.code`
+                    return Flag::html($model->code, [
+                        'class' => 'geo-flag me-2',
+                        'title' => $model->code,
+                        'total' => $total,
+                    ]) . Html::a(
                         Html::encode($model->getDisplayName()),
                         GeoUrl::to(['view', 'id' => $model->id])
                     );
                 },
             ],
             [
-                'attribute' => 'name_en',
-                'header' => Yii::t('geo', 'Name (English)'),
+                'attribute' => 'continent',
+                'header' => Yii::t('geo', 'Continent'),
+                'filter' => Continents::list(),
+                'options' => ['style' => 'width: 13%'],
+                'value' => function ($model) {
+                    $continents = Continents::list();
+
+                    return $continents[$model->continent] ?? $model->continent;
+                },
             ],
             [
                 'attribute' => 'phone_code',
                 'header' => Yii::t('geo', 'Phone code'),
-                'options' => ['style' => 'width: 10%'],
+                'options' => ['style' => 'width: 9%'],
             ],
             [
                 'header' => Yii::t('geo', 'Regions'),

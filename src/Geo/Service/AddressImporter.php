@@ -155,7 +155,7 @@ class AddressImporter extends Component
 
         $created[] = 'country:' . $country->id;
 
-        // у новой записи name_en тоже сразу заполняем — иначе
+        // у новой записи перевод названия тоже сразу заполняем — иначе
         // колонка остаётся пустой до ручной правки в админке
         $this->fillEnglishName($country, $result);
         $this->fillAliases($country, $result);
@@ -206,7 +206,7 @@ class AddressImporter extends Component
 
         $created[] = 'region:' . $region->id;
 
-        // у новой записи name_en тоже сразу заполняем — иначе
+        // у новой записи перевод названия тоже сразу заполняем — иначе
         // колонка остаётся пустой до ручной правки в админке
         $this->fillEnglishName($region, $result);
         $this->fillAliases($region, $result);
@@ -263,7 +263,7 @@ class AddressImporter extends Component
 
         $created[] = 'city:' . $city->id;
 
-        // у новой записи name_en тоже сразу заполняем — иначе
+        // у новой записи перевод названия тоже сразу заполняем — иначе
         // колонка остаётся пустой до ручной правки в админке
         $this->fillEnglishName($city, $result);
         $this->fillAliases($city, $result);
@@ -416,16 +416,16 @@ class AddressImporter extends Component
     }
 
     /**
-     * Подставить `name_en` из переводов OSM, если колонка пустая.
+     * Записать перевод названия из OSM (`name:en`) — как перевод, а не
+     * в колонку.
      *
-     * В старом модуле `name_en` заполнялся при импорте из
-     * `translations['en']` (и через `Inflector::transliterate()`, если
-     * перевода не было). Без этого латинский поиск работал только через
-     * транслитерацию на лету, а колонка оставалась пустой, и админка
-     * показывала «Name (English)» без значения у всех записей.
+     * Колонки `name_en` в модуле больше нет: перевод живёт в `geo_alias`
+     * со `source = 'name'`, ровно там, куда пишет вкладка языка в админке.
+     * Так импортированное английское название видно и в форме, и в поиске,
+     * а не лежит в отдельном поле, которое никто не заполняет.
      *
-     * Ручное значение не перезаписывается: администратор мог поправить
-     * название, и импорт не должен затирать правку.
+     * Уже существующий перевод не перезаписывается: администратор мог
+     * поправить название руками, и импорт не должен затирать правку.
      *
      * @param \yii\db\ActiveRecord $model
      * @param GeocodeResult         $result
@@ -434,17 +434,15 @@ class AddressImporter extends Component
      */
     protected function fillEnglishName($model, GeocodeResult $result)
     {
-        if (!in_array('name_en', $model->attributes(), true)) {
+        $entity = $this->entityOf($model);
+
+        if ($entity === null || $model->getPrimaryKey() === null) {
             return;
         }
 
-        if (trim((string) $model->getAttribute('name_en')) !== '') {
-            return;
-        }
+        $english = trim((string) ($result->translations['en'] ?? ''));
 
-        $english = $result->translations['en'] ?? null;
-
-        if ($english === null || $english === '') {
+        if ($english === '') {
             return;
         }
 
@@ -459,8 +457,30 @@ class AddressImporter extends Component
             return;
         }
 
-        $model->setAttribute('name_en', $english);
-        $model->save(false);
+        $entityId = (int) $model->getPrimaryKey();
+
+        // перевод уже есть — не трогаем
+        if (isset(Alias::nameTranslations($entity, $entityId)['en'])) {
+            return;
+        }
+
+        Alias::replaceNameTranslations($entity, $entityId, ['en' => $english], 'ru');
+    }
+
+    /**
+     * Сущность `geo_alias` для модели записи.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return string|null
+     */
+    protected function entityOf($model)
+    {
+        if (!method_exists($model, 'aliasEntity')) {
+            return null;
+        }
+
+        return $model::aliasEntity();
     }
 
     /**
@@ -468,7 +488,7 @@ class AddressImporter extends Component
      *
      * Берутся только те, что относятся к этому уровню: `namedetails`
      * описывает один объект (обычно город или улицу), а метод зовут для
-     * страны, региона, города и улицы сразу. Как и с `name_en`,
+     * страны, региона, города и улицы сразу. Как и с переводом названия,
      * сверяемся с исходным названием: «Almaty» — перевод города Алматы,
      * а не страны Казахстан.
      *

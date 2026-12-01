@@ -11,6 +11,7 @@ use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\Country;
 use vyiiw\geo\Model\Region;
 use vyiiw\geo\Widget\AliasInput;
+use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
 use yii\widgets\ActiveForm;
 
@@ -38,8 +39,13 @@ $this->params['breadcrumbs'][] = $this->title;
     Region::listData($model->country_id, 'country_id'),
     ['prompt' => Yii::t('geo', '— none —')]
 ) ?>
-<?= $form->field($model, 'name')->textInput(['maxlength' => true]) ?>
-<?= $form->field($model, 'name_en')->textInput(['maxlength' => true]) ?>
+<?= TranslationInput::widget([
+    'entity' => Region::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'model' => $model,
+    'attribute' => 'name',
+    'name' => 'name',
+]) ?>
 <?= $form->field($model, 'code')->textInput(['maxlength' => true]) ?>
 <?= $form->field($model, 'type')->dropDownList(Region::typeList()) ?>
 <?= $form->field($model, 'latitude')->textInput() ?>

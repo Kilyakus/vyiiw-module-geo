@@ -27,7 +27,9 @@ SQL Server. Сторонних пакетов нет — только `yiisoft/y
 | `src/Geo/Helper` | `Transliterator` (латиница в обе стороны), `Inflector` (падежи для SEO-шаблонов) |
 | `src/Geo/Widget` | `GeoAddressInput` — поле адреса: строка, каскад и карта на одной форме |
 | `src/Geo/Controller` | публичное автодополнение + админка: CRUD, импорт, проверка адресов |
-| `src/Geo/Migration` | 8 таблиц + 1 добавление колонки, InnoDB/utf8mb4, внешние ключи |
+| `src/Geo/Migration` | 8 таблиц + 1 добавление колонки, InnoDB/utf8mb4, внешние ключи; **249 стран ISO 3166-1** и английские названия из коробки |
+| `src/Geo/Data` | `Countries` (249 стран: код, континент, телефон, валюта, координаты), `Continents` (7 кодов) |
+| `src/Geo/resources/flags` | **249 SVG-флагов**, имя файла = ISO-код в нижнем регистре |
 | `src/Geo/Behavior` | своё поведение nested sets (контракт `creocoder`), `LatinAliasBehavior` |
 | `src/Geo/Widget` | `GeoAddressInput` (поле адреса), `AliasInput` (синонимы в карточке) |
 | `src/Geo/resources` | шаблоны, 1 CSS + 1 JS виджета, переводы `ru` |
@@ -56,14 +58,15 @@ SQL Server. Сторонних пакетов нет — только `yiisoft/y
 | Что | Где |
 |---|---|
 | Счётчики объектов по уровням (было: запрос на каждый пункт меню) | `Query/Counts`, `GET /geo/suggest/counts` |
-| Поиск по латинице без заполнения `name_en` | `Helper/Transliterator`, `whereTerm()` в четырёх Query |
+| Поиск по латинице без заполнения отдельного поля | `Helper/Transliterator`, `whereTerm()` в четырёх Query |
 | Автоматические латинские синонимы при сохранении | `Behavior/LatinAliasBehavior` |
 | Цепочка «адрес → страна, регион, город, улица, дом» | `Place::fromAddress()`, `LocalityResolver::resolve()` |
 | Привязка объекта к городам (было: `LIKE` по числовому id) | `CityAssign::assign()`, `cityOf()` |
 | Обратный адрес без записи в справочник | `LocalityResolver::locate()`, `GET /geo/suggest/locate` |
 | Ответ подсказки с `ancestors` **и** `parents` | `LocalityResolver::formatOne()` |
 | Запись по id **или** названию (`Geo::country($idOrName)`) | `Service/GeoLookup` |
-| Переводы названий из OSM (`name_en` при импорте) | `namedetails=1`, `GeocodeResult::$translations` |
+| Переводы названий из OSM (`name:en` → перевод названия) | `namedetails=1`, `GeocodeResult::$translations`, `AddressImporter::fillEnglishName()` |
+| Название с переводами: вкладки языков вместо колонки `name_en` | `Widget/TranslationInput`, `Alias::replaceNameTranslations()` |
 | Склонения для SEO-шаблонов (было: `morphos\Russian`) | `Helper/Inflector` |
 | Синонимы названий: сбор `alt_name`/`old_name`/`int_name`/`name:*` из OSM | `Helper/AliasParser`, `AddressImporter::fillAliases()` |
 | Поле «Синонимы» в админке с разделением ручных, OSM и автоматических | `Widget/AliasInput`, `Alias::replace()` |
@@ -137,7 +140,11 @@ echo $place->getAddress();   // Россия, Свердловская обла�
 
 ## Состояние
 
-Проверено на живом приложении: 8 миграций против MariaDB 11.8, 30 маршрутов
+Справочник не пустой после установки: `migrate` заводит 249 стран и
+249 английских названий, в шаблонах списка стран работают флаги. Страна
+ищется по русскому названию, английскому и ISO-коду.
+
+Проверено на живом приложении: 10 миграций против MariaDB 11.8, 30 маршрутов
 (17 админских + 8 публичных API + 5 старых `/maps/*`) отдают 200 и не
 содержат исключений в разметке, 25 интеграционных проверок сервисов без
 провалов, виджет в браузере без ошибок консоли. 55 классов загружаются,

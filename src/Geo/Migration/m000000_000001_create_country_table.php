@@ -35,7 +35,6 @@ class m000000_000001_create_country_table extends Migration
                 // ISO 3166-1 alpha-2: RU, KZ, BY
                 'code' => $this->string(2)->notNull(),
                 'name' => $this->string(255)->notNull(),
-                'name_en' => $this->string(255),
                 'continent' => $this->string(2),
                 'phone_code' => $this->string(8),
                 'currency' => $this->string(3),

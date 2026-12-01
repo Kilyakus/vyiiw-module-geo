@@ -13,6 +13,7 @@ namespace vyiiw\geo\Controller;
 
 use vyiiw\geo\Helper\AliasParser;
 use vyiiw\geo\Model\Alias;
+use vyiiw\geo\Widget\TranslationInput;
 use Yii;
 use yii\web\Response;
 
@@ -85,6 +86,7 @@ trait CrudTrait
 
         if ($this->populate($model) && $model->save()) {
             $this->saveAliases($model);
+            $this->saveTranslations($model);
 
             Yii::$app->session->setFlash('success', Yii::t('geo', 'Record created.'));
 
@@ -109,6 +111,7 @@ trait CrudTrait
 
         if ($this->populate($model) && $model->save()) {
             $this->saveAliases($model);
+            $this->saveTranslations($model);
 
             Yii::$app->session->setFlash('success', Yii::t('geo', 'Changes saved.'));
 
@@ -200,6 +203,31 @@ trait CrudTrait
         }
 
         Alias::replace($entity, (int) $model->getPrimaryKey(), AliasParser::parse($input));
+    }
+
+    /**
+     * Сохранить переводы названия из вкладок языков.
+     *
+     * Хранение — `geo_alias` со `source = 'name'`: отдельной таблицы
+     * переводов в модуле нет. Пустая вкладка удаляет перевод языка.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return void
+     */
+    protected function saveTranslations($model)
+    {
+        if (!method_exists($model, 'aliasEntity')) {
+            return;
+        }
+
+        $entity = $model::aliasEntity();
+
+        if ($entity === null) {
+            return;
+        }
+
+        TranslationInput::save($model, $entity);
     }
 
     /**

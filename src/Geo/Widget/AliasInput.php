@@ -95,6 +95,11 @@ class AliasInput extends Widget
                         $auto[] = $alias;
                         break;
 
+                    // переводы названия живут в своих вкладках (TranslationInput),
+                    // в списке синонимов им не место
+                    case Alias::SOURCE_NAME:
+                        break;
+
                     default:
                         $manual[] = $alias;
                 }

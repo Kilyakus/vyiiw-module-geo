@@ -21,7 +21,6 @@ use Yii;
  * @property int         $id
  * @property int         $city_id
  * @property string      $name
- * @property string|null $name_en
  * @property string      $type
  * @property string|null $postal_code
  * @property bool        $is_active

@@ -22,7 +22,6 @@ class CitySearch extends BaseSearch
     public $name;
 
     /** @var mixed */
-    public $name_en;
 
     /** @var mixed */
     public $country_id;
@@ -49,6 +48,6 @@ class CitySearch extends BaseSearch
      */
     protected function searchableAttributes()
     {
-        return ['name', 'name_en', 'country_id', 'region_id', 'type', 'postal_code'];
+        return ['name', 'country_id', 'region_id', 'type', 'postal_code'];
     }
 }

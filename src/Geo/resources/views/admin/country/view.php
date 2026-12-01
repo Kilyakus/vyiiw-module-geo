@@ -11,6 +11,7 @@
  * @var vyiiw\geo\Model\Country $model
  */
 
+use vyiiw\geo\Helper\Flag;
 use vyiiw\geo\Helper\GeoUrl;
 use yii\helpers\Html;
 use yii\widgets\DetailView;
@@ -26,9 +27,27 @@ $this->params['breadcrumbs'][] = $this->title;
     'model' => $model,
     'options' => ['class' => 'table table-striped table-bordered align-middle detail-view'],
     'attributes' => [
-        'code',
-        'name',
-        'name_en',
+        [
+            'attribute' => 'code',
+            'format' => 'raw',
+            'value' => Flag::html($model->code, [
+                'class' => 'geo-flag shadow-sm rounded me-2',
+                'width' => 32,
+                'height' => 24,
+                'title' => $model->code,
+            ]) . Html::encode($model->code),
+        ],
+        // название с флагом рядом: флаг — по коду, отдельной колонки нет
+        [
+            'attribute' => 'name',
+            'format' => 'raw',
+            'value' => Flag::html($model->code, [
+                'class' => 'geo-flag me-2',
+                'width' => 24,
+                'height' => 18,
+                'title' => $model->code,
+            ]) . Html::encode($model->getDisplayName()),
+        ],
         'continent',
         'phone_code',
         'currency',

@@ -43,7 +43,6 @@ class CountryQuery extends GeoQuery
         $or = [
             'or',
             ['like', 'name', $term],
-            ['like', 'name_en', $term],
             ['code' => strtoupper($term)],
         ];
 
@@ -57,5 +56,44 @@ class CountryQuery extends GeoQuery
         }
 
         return $this->andWhere($or);
+    }
+
+    /**
+     * Сортировка «точное совпадение → с начала → внутри названия».
+     *
+     * Без этого запрос `DE` отдавал «Бангладеш» первым: `LIKE '%de%'`
+     * находит и его, и Германию, а порядок решала вставка в таблицу —
+     * Бангладеш вставляется раньше. Пользователь ищет страну по коду и
+     * получает не ту страну.
+     *
+     * Ранг считается выражением в ORDER BY (как в [[\vyiiw\geo\Query\AliasQuery::matching()]]):
+     * 0 — код совпал или название целиком, 1 — название с этого места,
+     * 2 — совпадение внутри названия.
+     *
+     * @param string $term
+     *
+     * @return $this
+     */
+    public function relevanceOrder($term)
+    {
+        $term = trim((string) $term);
+
+        if ($term === '') {
+            return $this;
+        }
+
+        // `yii\db\Query` не знает getDb(): соединение берём у модели уровня
+        $db = \vyiiw\geo\Model\Country::getDb();
+        $exact = $db->quoteValue(mb_strtolower($term, 'UTF-8'));
+        $prefix = $db->quoteValue(mb_strtolower($term, 'UTF-8') . '%');
+        $code = $db->quoteValue(strtoupper($term));
+
+        return $this->orderBy(new \yii\db\Expression(
+            'CASE WHEN [[code]] = ' . $code
+            . ' OR LOWER([[name]]) = ' . $exact
+            . ' THEN 0'
+            . ' WHEN LOWER([[name]]) LIKE ' . $prefix
+            . ' THEN 1 ELSE 2 END, [[name]]'
+        ));
     }
 }

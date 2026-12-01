@@ -1029,8 +1029,17 @@ class SuggestController extends Controller
         $query = (string) $this->param('q', '');
         $module = Yii::$app->getModule('geo');
 
+        /*
+         * Минимальная длина запроса — защита от лавины подсказок по одной
+         * букве. К номерам домов она не применима: «1», «5», «7» — это
+         * полноценные номера, и при minQueryLength = 2 каскад домов на
+         * односимвольный запрос не находил ничего. Для уровня house
+         * действует собственный порог: хотя бы один символ.
+         */
+        $minLength = $level === 'house' ? 1 : (int) ($module !== null ? $module->minQueryLength : 2);
+
         if ($module !== null && mb_strlen(trim($query), 'UTF-8') > 0
-            && mb_strlen(trim($query), 'UTF-8') < (int) $module->minQueryLength) {
+            && mb_strlen(trim($query), 'UTF-8') < $minLength) {
             return $this->json(['results' => []]);
         }
 

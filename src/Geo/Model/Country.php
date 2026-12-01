@@ -21,7 +21,6 @@ use Yii;
  * @property int         $id
  * @property string      $code       ISO 3166-1 alpha-2
  * @property string      $name
- * @property string|null $name_en
  * @property string|null $continent
  * @property string|null $phone_code
  * @property string|null $currency
@@ -107,16 +106,27 @@ class Country extends GeoModel
     /**
      * Код ISO в верхнем регистре и с обрезкой — чтобы «ru» и «RU » совпадали.
      *
-     * @param bool $insert
+     * Нормализация идёт до валидации, а не в `beforeSave()`: правило
+     * `match` проверяет `/^[A-Z]{2}$/`, и «ru», введённое в форме, до
+     * сохранения не доходило — форма отвечала «Значение «Код ISO» неверно».
+     * Ошибка выглядела как строгая валидация, хотя поле просто не было
+     * приведено к регистру до проверки.
      *
      * @return bool
      */
+    public function beforeValidate()
+    {
+        $this->code = strtoupper(trim((string) $this->code));
+
+        return parent::beforeValidate();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
     public function beforeSave($insert)
     {
-        if (!$this->isAttributeChanged('code') && $insert) {
-            // всё равно нормализуем при вставке
-        }
-
+        // на случай сохранения без валидации (`save(false)`)
         $this->code = strtoupper(trim((string) $this->code));
 
         return parent::beforeSave($insert);

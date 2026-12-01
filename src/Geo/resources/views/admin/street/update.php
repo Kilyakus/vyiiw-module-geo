@@ -11,6 +11,7 @@ use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\City;
 use vyiiw\geo\Model\Street;
 use vyiiw\geo\Widget\AliasInput;
+use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
 use yii\widgets\ActiveForm;
 
@@ -34,8 +35,13 @@ $this->params['breadcrumbs'][] = $this->title;
 <?php endif; ?>
 
 <?= $form->field($model, 'city_id')->dropDownList(City::listData(), ['prompt' => '—']) ?>
-<?= $form->field($model, 'name')->textInput(['maxlength' => true]) ?>
-<?= $form->field($model, 'name_en')->textInput(['maxlength' => true]) ?>
+<?= TranslationInput::widget([
+    'entity' => Street::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'model' => $model,
+    'attribute' => 'name',
+    'name' => 'name',
+]) ?>
 <?= $form->field($model, 'type')->dropDownList(Street::typeList()) ?>
 <?= $form->field($model, 'postal_code')->textInput(['maxlength' => 16]) ?>
 

@@ -60,6 +60,11 @@ final class UrlRules
             'suggest/locate' => 'suggest/locate',
             'suggest/<level:[a-z]+>' => 'suggest/index',
             'suggest' => 'suggest/index',
+
+            // SVG-флаг страны: /geo/flag/ru
+            // Отдаётся точечно, без публикации всего каталога в assets/.
+            'flag/<code:[A-Za-z]{2}>' => 'flag/render',
+            'flag/render' => 'flag/render',
         ];
     }
 

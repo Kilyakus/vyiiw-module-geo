@@ -53,7 +53,6 @@ class RegionQuery extends GeoQuery
         $or = [
             'or',
             ['like', 'name', $term],
-            ['like', 'name_en', $term],
             ['like', 'code', strtoupper($term)],
         ];
 

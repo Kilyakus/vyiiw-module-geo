@@ -67,7 +67,6 @@ class CityQuery extends GeoQuery
         $or = [
             'or',
             ['like', 'name', $term],
-            ['like', 'name_en', $term],
         ];
 
         // «Nizhnevartovsk» и «Nizhnevartovskiy» находят «Нижневартовск»,

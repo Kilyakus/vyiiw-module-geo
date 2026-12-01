@@ -35,7 +35,6 @@ class m000000_000004_create_street_table extends Migration
                 'id' => $this->primaryKey(),
                 'city_id' => $this->integer()->notNull(),
                 'name' => $this->string(255)->notNull(),
-                'name_en' => $this->string(255),
                 // street | avenue | boulevard | lane | square | highway | other
                 'type' => $this->string(32)->notNull()->defaultValue('street'),
                 'postal_code' => $this->string(16),

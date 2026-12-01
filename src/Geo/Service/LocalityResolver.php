@@ -197,10 +197,13 @@ class LocalityResolver extends Component
 
         switch ($level) {
             case 'country':
+                // relevanceOrder вместо ordered(): при поиске по коду и
+                // короткому термину точное совпадение должно быть первым,
+                // а не тем, что раньше вставлено в таблицу
                 $models = Country::find()
                     ->active()
                     ->whereTerm($query)
-                    ->ordered()
+                    ->relevanceOrder($query)
                     ->limit($limit)
                     ->all();
                 break;
@@ -677,7 +680,24 @@ class LocalityResolver extends Component
             return [];
         }
 
-        return $class::find()->active()->andWhere(['id' => $ids])->limit(10)->all();
+        // `WHERE id IN (...)` порядок из массива не сохраняет — MySQL
+        // вернёт строки как ему удобно. Ранжирование из matching()
+        // («точное → с начала → внутри») при этом терялось, и запрос
+        // «United States» ставил «Внешние малые острова США» перед США.
+        // Порядок восстанавливаем явно, по позиции в $ids.
+        $models = $class::find()
+            ->active()
+            ->andWhere(['id' => $ids])
+            ->limit(10)
+            ->all();
+
+        $order = array_flip(array_map('intval', $ids));
+
+        usort($models, function ($a, $b) use ($order) {
+            return ($order[(int) $a->id] ?? PHP_INT_MAX) <=> ($order[(int) $b->id] ?? PHP_INT_MAX);
+        });
+
+        return $models;
     }
 
     /**

@@ -23,7 +23,6 @@ use Yii;
  * @property int|null    $parent_id
  * @property string|null $code
  * @property string      $name
- * @property string|null $name_en
  * @property string      $type
  * @property string|null $latitude
  * @property string|null $longitude

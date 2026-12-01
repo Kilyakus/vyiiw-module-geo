@@ -36,7 +36,6 @@ use Yii;
  * @property int         $rgt
  * @property int         $depth
  * @property string      $name
- * @property string|null $name_en
  * @property string      $type
  * @property string|null $postal_code
  * @property string|null $latitude
