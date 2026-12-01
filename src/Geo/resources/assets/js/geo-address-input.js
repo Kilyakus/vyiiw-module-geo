@@ -95,8 +95,10 @@
         this.center = this.options.center.slice();
         this.zoom = this.options.zoom;
         this.container = container;
-        this.container.className = 'geo-map';
-        this.layers = el('div', 'geo-map-layers', this.container);
+        // класс добавляем, а не заменяем: разметку рисует виджет, и в ней
+        // уже могут быть утилиты Bootstrap (border, rounded)
+        this.container.classList.add('geo-map');
+        this.layers = el('div', 'position-absolute top-0 start-0 w-100 h-100', this.container);
         this.marker = null;
         this.position = null;
 
@@ -108,15 +110,15 @@
     MapView.prototype.build = function () {
         var self = this;
 
-        this.attribution = el('div', 'geo-map-attribution', this.container);
+        this.attribution = el('div', 'position-absolute bottom-0 end-0 m-1 px-1 rounded bg-body-secondary small text-body-secondary user-select-none', this.container);
         this.attribution.textContent = this.options.attribution;
 
-        var zoomBox = el('div', 'geo-map-zoom', this.container);
-        var plus = el('button', 'geo-map-zoom-in', zoomBox);
+        var zoomBox = el('div', 'position-absolute top-0 end-0 m-2 d-flex flex-column btn-group-vertical', this.container);
+        var plus = el('button', 'btn btn-sm btn-light border', zoomBox);
         plus.type = 'button';
         plus.innerHTML = '+';
         plus.setAttribute('aria-label', 'Zoom in');
-        var minus = el('button', 'geo-map-zoom-out', zoomBox);
+        var minus = el('button', 'btn btn-sm btn-light border', zoomBox);
         minus.type = 'button';
         minus.innerHTML = '−';
         minus.setAttribute('aria-label', 'Zoom out');
@@ -124,7 +126,7 @@
         plus.addEventListener('click', function () { self.setZoom(self.zoom + 1); });
         minus.addEventListener('click', function () { self.setZoom(self.zoom - 1); });
 
-        this.markerLayer = el('div', 'geo-map-marker', this.container);
+        this.markerLayer = el('div', 'geo-map-marker position-absolute', this.container);
         this.markerLayer.style.display = 'none';
     };
 
@@ -235,7 +237,7 @@
 
                 var wrappedX = ((tx % maxTile) + maxTile) % maxTile;
                 var img = document.createElement('img');
-                img.className = 'geo-map-tile';
+                img.className = 'geo-map-tile position-absolute';
                 img.alt = '';
                 img.draggable = false;
                 img.src = this.options.tileUrl
@@ -487,26 +489,29 @@
         var self = this;
 
         if (!this.suggestBox) {
-            this.suggestBox = el('div', 'geo-suggest');
+            this.suggestBox = el('div', 'list-group position-absolute start-0 end-0 shadow-sm overflow-auto');
+            this.suggestBox.style.top = 'calc(100% + 4px)';
+            this.suggestBox.style.zIndex = '1050';
+            this.suggestBox.style.maxHeight = '320px';
             this.quick.appendChild(this.suggestBox);
         }
 
         this.suggestBox.innerHTML = '';
 
         if (message) {
-            var hint = el('div', 'geo-suggest-empty', this.suggestBox);
+            var hint = el('div', 'list-group-item text-body-secondary small', this.suggestBox);
             hint.textContent = message;
         }
 
         results.forEach(function (item) {
-            var row = el('button', 'geo-suggest-item', self.suggestBox);
+            var row = el('button', 'list-group-item list-group-item-action d-flex justify-content-between align-items-baseline gap-3 text-start', self.suggestBox);
             row.type = 'button';
 
-            var text = el('span', 'geo-suggest-text', row);
+            var text = el('span', '', row);
             text.textContent = item.text;
 
             if (item.hint) {
-                var extra = el('span', 'geo-suggest-hint', row);
+                var extra = el('span', 'small text-body-secondary flex-shrink-0', row);
                 extra.textContent = item.hint;
             }
 

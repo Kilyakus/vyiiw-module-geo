@@ -3,113 +3,115 @@
 /*
  * Шаблон виджета ввода адреса.
  *
+ * Разметка на чистом Bootstrap 5: поля, кнопки, сетка — штатные классы.
+ * Свои классы остались только там, где Bootstrap ничего похожего не даёт:
+ *  - .geo-map  — контейнер карты, внутри рисуются тайлы и маркер;
+ *  - .geo-quick — обёртка строки поиска, к ней позиционируется список
+ *    подсказок (position: relative + absolute).
+ *
+ * Все поля строятся через Html::*, никаких собственных стилей у форм.
+ *
  * @var yii\web\View $this
  * @var array $config
  * @var array $fields
  * @var array $values
  * @var array|null $position
  * @var bool $showMap
+ * @var string $mapLayout  side | stacked
  */
 
+use yii\bootstrap5\BootstrapIconAsset as Icon;
 use yii\helpers\Html;
 use yii\helpers\Json;
+
+Icon::register($this);
 
 $id = 'geo-address-' . substr(md5(uniqid('', true)), 0, 8);
 $hasMap = $showMap && isset($config['map']) && $config['map'] !== false;
 
-$wrapperOptions = [
-    'id' => $id,
-    'class' => 'geo-address'
-        . ($hasMap ? ' geo-address--with-map' : '')
-        . ($hasMap && ($mapLayout ?? 'side') === 'stacked' ? ' geo-address--stacked' : ''),
-    'data' => [
-        'geo-address-input' => true,
-        'config' => Json::encode($config),
-    ],
-];
-
-if ($position !== null) {
-    $wrapperOptions['data-position'] = $position[0] . ',' . $position[1];
-}
-
-$icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
-$cross = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+// side: карта второй колонкой справа. stacked: карта отдельной строкой
+// (нужно, когда виджет стоит в узкой колонке админки).
+$sideBySide = $hasMap && ($mapLayout ?? 'side') === 'side';
+$mapStyle = ['height' => (int) ($config['map']['height'] ?? 300) . 'px'];
 ?>
-<div<?= Html::renderTagAttributes($wrapperOptions) ?>>
+<div class="<?= $sideBySide ? 'row g-3' : '' ?> geo-address" data-geo-address-input
+     data-config="<?= Html::encode(Json::encode($config)) ?>"
+    <?= $position !== null ? ' data-position="' . Html::encode($position[0] . ',' . $position[1]) . '"' : '' ?>>
 
-    <div class="geo-quick" data-role="quick">
-        <label class="geo-quick-label" for="<?= Html::encode($id) ?>-quick">
-            <?= Yii::t('geo', 'Address') ?>
-        </label>
-        <div class="geo-quick-row">
-            <input
-                type="text"
-                id="<?= Html::encode($id) ?>-quick"
-                class="geo-quick-input"
-                data-role="quick-input"
-                autocomplete="off"
-                spellcheck="false"
-                value="<?= Html::encode($config['_label'] ?? '') ?>"
-                placeholder="<?= Html::encode(Yii::t('geo', 'Start typing: city, street, house')) ?>"
-                aria-describedby="<?= Html::encode($id) ?>-hint"
-            >
-            <button type="button" class="geo-btn" data-role="locate" title="<?= Html::encode(Yii::t('geo', 'Detect my location')) ?>">
-                <?= $icon ?>
-                <?= Yii::t('geo', 'Locate') ?>
-            </button>
-            <button type="button" class="geo-btn" data-role="clear" title="<?= Html::encode(Yii::t('geo', 'Clear')) ?>">
-                <?= $cross ?>
-            </button>
-        </div>
-        <p id="<?= Html::encode($id) ?>-hint" class="geo-position" style="margin:8px 0 0">
-            <?= Yii::t('geo', 'Pick a suggestion or fill the lists below — both write the same fields.') ?>
-        </p>
-    </div>
+    <div class="<?= $sideBySide ? 'col-12 col-lg-7' : '' ?>">
 
-    <div class="geo-cascade" data-role="cascade">
-        <?php foreach ($fields as $level => $field): ?>
-            <div class="geo-field" data-role="field" data-level="<?= Html::encode($level) ?>">
-                <label class="geo-field-label" for="<?= Html::encode($id) ?>-<?= Html::encode($level) ?>">
-                    <?= Html::encode($field['label']) ?>
-                </label>
-                <select
-                    id="<?= Html::encode($id) ?>-<?= Html::encode($level) ?>"
-                    name="<?= Html::encode($field['name']) ?>"
-                    class="geo-field-select"
-                    data-level="<?= Html::encode($level) ?>"
-                    <?= $field['disabled'] ? 'disabled' : '' ?>
-                >
-                    <option value="">—</option>
-                    <?php foreach ($field['options'] as $optionId => $optionLabel): ?>
-                        <option
-                            value="<?= Html::encode($optionId) ?>"
-                            <?= (string) $field['value'] === (string) $optionId ? 'selected' : '' ?>
-                        ><?= Html::encode($optionLabel) ?></option>
-                    <?php endforeach; ?>
-                </select>
-                <span data-role="list" hidden><?= Html::encode($field['value'] !== null && isset($field['options'][$field['value']]) ? (string) $field['options'][$field['value']] : '') ?></span>
+        <?php /* ---------- строка быстрого ввода ---------- */ ?>
+        <div class="geo-quick" data-role="quick">
+            <?= Html::label(Yii::t('geo', 'Address'), $id . '-quick', ['class' => 'form-label']) ?>
+            <div class="input-group">
+                <?= Html::textInput($config['_labelName'] ?? '', $config['_label'] ?? '', [
+                    'id' => $id . '-quick',
+                    'class' => 'form-control',
+                    'data-role' => 'quick-input',
+                    'autocomplete' => 'off',
+                    'spellcheck' => 'false',
+                    'placeholder' => Yii::t('geo', 'Start typing: city, street, house'),
+                    'aria-describedby' => $id . '-hint',
+                ]) ?>
+                <button type="button" class="btn btn-outline-secondary" data-role="locate"
+                        title="<?= Html::encode(Yii::t('geo', 'Detect my location')) ?>">
+                    <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                    <span class="visually-hidden"><?= Yii::t('geo', 'Detect my location') ?></span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" data-role="clear"
+                        title="<?= Html::encode(Yii::t('geo', 'Clear')) ?>">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    <span class="visually-hidden"><?= Yii::t('geo', 'Clear') ?></span>
+                </button>
             </div>
-        <?php endforeach; ?>
+            <div id="<?= $id ?>-hint" class="form-text">
+                <?= Yii::t('geo', 'Pick a suggestion or fill the lists below — both write the same fields.') ?>
+            </div>
+        </div>
+
+        <?php /* ---------- каскад уровней ---------- */ ?>
+        <div class="row g-2 geo-cascade" data-role="cascade">
+            <?php foreach ($fields as $level => $field): ?>
+                <?php
+                $options = ['' => '—'] + $field['options'];
+                $selectedLabel = $field['value'] !== null && isset($field['options'][$field['value']])
+                    ? (string) $field['options'][$field['value']]
+                    : '';
+                ?>
+                <div class="col-12 col-sm-6" data-role="field" data-level="<?= Html::encode($level) ?>">
+                    <?= Html::label($field['label'], $id . '-' . $level, ['class' => 'form-label']) ?>
+                    <?= Html::dropDownList($field['name'], $field['value'], $options, [
+                        'id' => $id . '-' . $level,
+                        'class' => 'form-select',
+                        'data-level' => $level,
+                        'disabled' => (bool) $field['disabled'],
+                    ]) ?>
+                    <?php /* подпись выбранного элемента: JS склеивает из них строку адреса */ ?>
+                    <span data-role="list" hidden><?= Html::encode($selectedLabel) ?></span>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+        <?php /* ---------- координаты ---------- */ ?>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small text-body-secondary"
+            <?= $position === null ? 'hidden' : '' ?>>
+            <?= Html::tag('code', Html::encode($position !== null ? $position[0] . ', ' . $position[1] : ''), [
+                'data-role' => 'position-label',
+            ]) ?>
+            <span data-role="position-hint"></span>
+        </div>
+
+        <?= Html::hiddenInput($config['_latName'] ?? 'latitude', $position !== null ? $position[0] : '', [
+            'data-role' => 'latitude',
+        ]) ?>
+        <?= Html::hiddenInput($config['_lngName'] ?? 'longitude', $position !== null ? $position[1] : '', [
+            'data-role' => 'longitude',
+        ]) ?>
     </div>
-
-    <?php if ($position !== null): ?>
-        <div class="geo-position">
-            <code data-role="position-label"><?= Html::encode($position[0] . ', ' . $position[1]) ?></code>
-            <span data-role="position-hint"></span>
-        </div>
-    <?php else: ?>
-        <div class="geo-position" hidden>
-            <code data-role="position-label"></code>
-            <span data-role="position-hint"></span>
-        </div>
-    <?php endif; ?>
-
-    <input type="hidden" name="<?= Html::encode($config['_latName'] ?? 'latitude') ?>" data-role="latitude" value="<?= $position !== null ? Html::encode($position[0]) : '' ?>">
-    <input type="hidden" name="<?= Html::encode($config['_lngName'] ?? 'longitude') ?>" data-role="longitude" value="<?= $position !== null ? Html::encode($position[1]) : '' ?>">
 
     <?php if ($hasMap): ?>
-        <div class="geo-map-wrap">
-            <div class="geo-map" data-role="map" style="height:<?= (int) ($config['map']['height'] ?? 300) ?>px"></div>
+        <div class="<?= $sideBySide ? 'col-12 col-lg-5' : '' ?>">
+            <div class="geo-map border rounded" data-role="map" style="<?= Html::encode('height:' . $mapStyle['height']) ?>"></div>
         </div>
     <?php endif; ?>
 </div>

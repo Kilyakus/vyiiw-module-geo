@@ -82,16 +82,24 @@ $position = $cityExample !== null && $cityExample->latitude !== null
 
                 <hr class="my-3">
 
-                <div class="d-flex gap-2 align-items-center flex-wrap mb-2">
-                    <input type="text" class="form-control form-control-sm" style="max-width:110px"
-                           id="lookup-lat" placeholder="56.8389"
-                           value="<?= $position !== null ? Html::encode($position[0]) : '' ?>">
-                    <input type="text" class="form-control form-control-sm" style="max-width:110px"
-                           id="lookup-lng" placeholder="60.6057"
-                           value="<?= $position !== null ? Html::encode($position[1]) : '' ?>">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="lookup-coords">
-                        <?= Yii::t('geo', 'Find city') ?>
-                    </button>
+                <div class="input-group input-group-sm mb-2">
+                    <?= Html::textInput('lookup-lat', $position !== null ? $position[0] : '', [
+                        'id' => 'lookup-lat',
+                        'class' => 'form-control',
+                        'placeholder' => '56.8389',
+                        'aria-label' => Yii::t('geo', 'Latitude'),
+                    ]) ?>
+                    <?= Html::textInput('lookup-lng', $position !== null ? $position[1] : '', [
+                        'id' => 'lookup-lng',
+                        'class' => 'form-control',
+                        'placeholder' => '60.6057',
+                        'aria-label' => Yii::t('geo', 'Longitude'),
+                    ]) ?>
+                    <?= Html::button(Yii::t('geo', 'Find city'), [
+                        'type' => 'button',
+                        'class' => 'btn btn-outline-secondary',
+                        'id' => 'lookup-coords',
+                    ]) ?>
                 </div>
 
                 <div id="lookup-cities" class="small"></div>

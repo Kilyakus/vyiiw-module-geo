@@ -199,6 +199,7 @@ class GeoAddressInput extends Widget
             ],
             // значения для шаблона — не уходят в JS-конфиг
             '_label' => $this->resolveLabel($values),
+            '_labelName' => $this->namePrefix . '[address]',
             '_latName' => $this->namePrefix . '[latitude]',
             '_lngName' => $this->namePrefix . '[longitude]',
         ];

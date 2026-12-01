@@ -1,216 +1,35 @@
 <!DOCTYPE html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Поле адреса — демо</title><style>/* Виджет ввода адреса: строка быстрого ввода + каскад + карта */
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Поле адреса — демо</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+/* Виджет ввода адреса.
+ *
+ * Здесь осталось только то, чего нет в Bootstrap 5 и что нельзя сделать
+ * утилитами: контейнер карты (тайлы позиционируются абсолютно от него)
+ * и маркер. Поля, кнопки, сетка и список подсказок — штатный Bootstrap.
+ */
 
 .geo-address {
-    --geo-border: #d7dbe0;
-    --geo-border-strong: #b9c0c8;
-    --geo-accent: #2563eb;
-    --geo-accent-soft: #eff4ff;
-    --geo-text: #1f2937;
-    --geo-muted: #6b7280;
-    --geo-bg: #ffffff;
-    --geo-radius: 10px;
-
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    color: var(--geo-text);
-    display: grid;
-    grid-template-columns: minmax(280px, 1fr);
-    gap: 14px;
+    --geo-map-marker: var(--bs-primary, #0d6efd);
 }
 
-.geo-address *,
-.geo-address *::before,
-.geo-address *::after {
-    box-sizing: border-box;
-}
-
-/* ---------- строка быстрого ввода ---------- */
-
+/* Обёртка строки поиска: от неё отсчитывается выпадающий список. */
 .geo-quick {
     position: relative;
 }
 
-.geo-quick-label {
-    display: block;
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-    color: var(--geo-muted);
-    margin-bottom: 6px;
-}
-
-.geo-quick-row {
-    display: flex;
-    gap: 8px;
-}
-
-.geo-quick-input {
-    flex: 1 1 auto;
-    width: 100%;
-    padding: 11px 14px;
-    font-size: 15px;
-    color: var(--geo-text);
-    background: var(--geo-bg);
-    border: 1px solid var(--geo-border);
-    border-radius: var(--geo-radius);
-    outline: none;
-    transition: border-color .15s, box-shadow .15s;
-}
-
-.geo-quick-input::placeholder {
-    color: #9aa1ab;
-}
-
-.geo-quick-input:focus {
-    border-color: var(--geo-accent);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, .15);
-}
-
-.geo-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 0 14px;
-    min-height: 42px;
-    font-size: 14px;
-    line-height: 1;
-    color: var(--geo-text);
-    background: #f6f7f9;
-    border: 1px solid var(--geo-border);
-    border-radius: var(--geo-radius);
-    cursor: pointer;
-    transition: background .15s, border-color .15s;
-    white-space: nowrap;
-}
-
-.geo-btn:hover {
-    background: #eef0f3;
-    border-color: var(--geo-border-strong);
-}
-
-.geo-btn svg {
-    width: 16px;
-    height: 16px;
-    flex: 0 0 auto;
-}
-
-/* ---------- выпадающий список подсказок ---------- */
-
-.geo-suggest {
-    position: absolute;
-    z-index: 60;
-    left: 0;
-    right: 0;
-    top: calc(100% + 6px);
-    max-height: 320px;
-    overflow-y: auto;
-    padding: 6px;
-    background: var(--geo-bg);
-    border: 1px solid var(--geo-border);
-    border-radius: var(--geo-radius);
-    box-shadow: 0 12px 32px rgba(15, 23, 42, .14);
-}
-
-.geo-suggest-empty {
-    padding: 12px 14px;
-    font-size: 14px;
-    color: var(--geo-muted);
-}
-
-.geo-suggest-item {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    padding: 10px 12px;
-    font-size: 14px;
-    text-align: left;
-    color: var(--geo-text);
-    background: none;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-}
-
-.geo-suggest-item:hover,
-.geo-suggest-item:focus-visible {
-    background: var(--geo-accent-soft);
-    outline: none;
-}
-
-.geo-suggest-text {
-    font-weight: 500;
-}
-
-.geo-suggest-hint {
-    flex: 0 0 auto;
-    font-size: 12px;
-    color: var(--geo-muted);
-}
-
-/* ---------- каскад ---------- */
-
-.geo-cascade {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 10px;
-}
-
-.geo-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.geo-field-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--geo-muted);
-}
-
-.geo-field select {
-    width: 100%;
-    padding: 9px 30px 9px 12px;
-    font-size: 14px;
-    color: var(--geo-text);
-    background: var(--geo-bg) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%236b7280' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center;
-    border: 1px solid var(--geo-border);
-    border-radius: 8px;
-    appearance: none;
-    outline: none;
-    cursor: pointer;
-}
-
-.geo-field select:focus {
-    border-color: var(--geo-accent);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, .15);
-}
-
-.geo-field select:disabled {
-    color: #9aa1ab;
-    background-color: #f7f8fa;
-    cursor: not-allowed;
-}
-
-/* ---------- карта ---------- */
-
-.geo-map-wrap {
-    position: relative;
-}
-
+/* Карта: тайлы и маркер позиционируются относительно этого блока.
+   height приходит инлайном из настроек виджета. */
 .geo-map {
     position: relative;
     width: 100%;
-    height: 300px;
     overflow: hidden;
-    background: #e8ebef;
-    border: 1px solid var(--geo-border);
-    border-radius: var(--geo-radius);
     cursor: grab;
-    user-select: none;
     touch-action: none;
 }
 
@@ -218,247 +37,141 @@
     cursor: grabbing;
 }
 
-.geo-map-layers {
-    position: absolute;
-    inset: 0;
-}
-
 .geo-map-tile {
-    position: absolute;
     width: 256px;
     height: 256px;
     pointer-events: none;
 }
 
 .geo-map-marker {
-    position: absolute;
     width: 22px;
     height: 22px;
     margin: -22px 0 0 -11px;
-    pointer-events: none;
 }
 
 .geo-map-marker::before {
     content: "";
     position: absolute;
     inset: 0;
-    background: var(--geo-accent);
+    background: var(--geo-map-marker);
     border: 3px solid #fff;
     border-radius: 50% 50% 50% 0;
     transform: rotate(-45deg);
     box-shadow: 0 2px 6px rgba(15, 23, 42, .35);
 }
 
-.geo-map-attribution {
-    position: absolute;
-    right: 8px;
-    bottom: 6px;
-    padding: 2px 6px;
-    font-size: 10px;
-    color: #4b5563;
-    background: rgba(255, 255, 255, .8);
-    border-radius: 4px;
-    pointer-events: none;
-}
+</style>
+</head>
+<body>
+<div class="container py-4" style="max-width: 1100px">
+    <h1 class="h3">Поле адреса</h1>
+    <p class="text-body-secondary">
+        Одно поле быстрого ввода, каскадные списки и карта — на одной форме.
+        Все три способа пишут в одни и те же поля.
+    </p>
+    <div class="card">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-lg-8">
+<div class="row g-3 geo-address" data-geo-address-input
+     data-config="{&quot;suggestUrl&quot;:&quot;#demo-suggest&quot;,&quot;resolveUrl&quot;:&quot;#demo-suggest/resolve&quot;,&quot;nearbyUrl&quot;:&quot;#demo-suggest/nearby&quot;,&quot;reverseUrl&quot;:&quot;#demo-suggest/reverse&quot;,&quot;minLength&quot;:2,&quot;limit&quot;:20,&quot;language&quot;:&quot;ru&quot;,&quot;map&quot;:{&quot;zoom&quot;:11,&quot;height&quot;:340,&quot;center&quot;:[56.8389,60.6057],&quot;tileUrl&quot;:&quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&quot;},&quot;levels&quot;:[&quot;country&quot;,&quot;region&quot;,&quot;city&quot;,&quot;street&quot;,&quot;house&quot;],&quot;messages&quot;:{&quot;empty&quot;:&quot;Nothing found&quot;,&quot;loading&quot;:&quot;Searching…&quot;,&quot;error&quot;:&quot;Request failed&quot;,&quot;locate&quot;:&quot;Detect my location&quot;,&quot;clear&quot;:&quot;Clear&quot;},&quot;_label&quot;:&quot;&quot;,&quot;_labelName&quot;:&quot;geo-lookup[address]&quot;,&quot;_latName&quot;:&quot;geo-lookup[latitude]&quot;,&quot;_lngName&quot;:&quot;geo-lookup[longitude]&quot;}"
+     data-position="56.8389,60.6057">
 
-.geo-map-zoom {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    background: #fff;
-    border: 1px solid var(--geo-border);
-    border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, .12);
-}
+    <div class="col-12 col-lg-7">
 
-.geo-map-zoom button {
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    font-size: 16px;
-    line-height: 1;
-    color: var(--geo-text);
-    background: #fff;
-    border: 0;
-    cursor: pointer;
-}
+                <div class="geo-quick" data-role="quick">
+            <label class="form-label" for="geo-address-674ba232-quick">Address</label>            <div class="input-group">
+                <input type="text" id="geo-address-674ba232-quick" class="form-control" name="geo-lookup[address]" value="" data-role="quick-input" autocomplete="off" spellcheck="false" placeholder="Start typing: city, street, house" aria-describedby="geo-address-674ba232-hint">                <button type="button" class="btn btn-outline-secondary" data-role="locate"
+                        title="Detect my location">
+                    <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                    <span class="visually-hidden">Detect my location</span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" data-role="clear"
+                        title="Clear">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    <span class="visually-hidden">Clear</span>
+                </button>
+            </div>
+            <div id="geo-address-674ba232-hint" class="form-text">
+                Pick a suggestion or fill the lists below — both write the same fields.            </div>
+        </div>
 
-.geo-map-zoom button:hover {
-    background: #f1f3f6;
-}
+                <div class="row g-2 geo-cascade" data-role="cascade">
+                                            <div class="col-sm-6 col-lg" data-role="field" data-level="country">
+                    <label class="form-label" for="geo-address-674ba232-country">Country</label>                    <select id="geo-address-674ba232-country" class="form-select" name="geo-lookup[country_id]" data-level="country">
+<option value="">—</option>
+<option value="2">Новая Зеландия</option>
+<option value="1">Россия</option>
+</select>                                        <span data-role="list" hidden></span>
+                </div>
+                                            <div class="col-sm-6 col-lg" data-role="field" data-level="region">
+                    <label class="form-label" for="geo-address-674ba232-region">Region</label>                    <select id="geo-address-674ba232-region" class="form-select" name="geo-lookup[region_id]" data-level="region">
+<option value="">—</option>
+<option value="1">Свердловская область</option>
+</select>                                        <span data-role="list" hidden></span>
+                </div>
+                                            <div class="col-sm-6 col-lg" data-role="field" data-level="city">
+                    <label class="form-label" for="geo-address-674ba232-city">City</label>                    <select id="geo-address-674ba232-city" class="form-select" name="geo-lookup[city_id]" data-level="city">
+<option value="">—</option>
+<option value="1">Екатеринбург</option>
+<option value="2">Окленд</option>
+</select>                                        <span data-role="list" hidden></span>
+                </div>
+                                            <div class="col-sm-6 col-lg" data-role="field" data-level="street">
+                    <label class="form-label" for="geo-address-674ba232-street">Street</label>                    <select id="geo-address-674ba232-street" class="form-select" name="geo-lookup[street_id]" disabled data-level="street">
+<option value="">—</option>
+</select>                                        <span data-role="list" hidden></span>
+                </div>
+                                            <div class="col-sm-6 col-lg" data-role="field" data-level="house">
+                    <label class="form-label" for="geo-address-674ba232-house">House</label>                    <select id="geo-address-674ba232-house" class="form-select" name="geo-lookup[house_id]" disabled data-level="house">
+<option value="">—</option>
+</select>                                        <span data-role="list" hidden></span>
+                </div>
+                    </div>
 
-.geo-position {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    font-size: 13px;
-    color: var(--geo-muted);
-}
-
-.geo-position code {
-    padding: 2px 6px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    color: var(--geo-text);
-    background: #f3f4f6;
-    border-radius: 5px;
-}
-
-/* ---------- адаптив ---------- */
-
-@media (min-width: 760px) {
-    .geo-address--with-map {
-        grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
-        align-items: start;
-    }
-
-    .geo-address--with-map .geo-map-wrap {
-        grid-row: 1 / span 4;
-        grid-column: 2;
-    }
-
-    .geo-address--with-map .geo-map {
-        height: 380px;
-    }
-}
-
-@media (max-width: 759px) {
-    .geo-cascade {
-        grid-template-columns: 1fr 1fr;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .geo-address * {
-        transition: none !important;
-    }
-}
-</style></head><body><div class="demo-shell"><h1 class="demo-title">Поле адреса</h1><p class="demo-sub">Одно поле быстрого ввода, каскадные списки и карта — на одной форме. Все три способа пишут в одни и те же поля.</p><div class="demo-card"><div id="geo-address-fdf125a4" class="geo-address geo-address--with-map" data-geo-address-input data-config="{&quot;suggestUrl&quot;:&quot;/geo/suggest&quot;,&quot;resolveUrl&quot;:&quot;/geo/suggest/resolve&quot;,&quot;nearbyUrl&quot;:&quot;/geo/suggest/nearby&quot;,&quot;minLength&quot;:2,&quot;limit&quot;:20,&quot;language&quot;:&quot;ru&quot;,&quot;map&quot;:{&quot;zoom&quot;:12,&quot;tileUrl&quot;:&quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&quot;,&quot;center&quot;:[56.8389,60.6057]},&quot;levels&quot;:[&quot;country&quot;,&quot;region&quot;,&quot;city&quot;,&quot;street&quot;,&quot;house&quot;],&quot;messages&quot;:{&quot;empty&quot;:&quot;Ничего не найдено&quot;,&quot;loading&quot;:&quot;Поиск…&quot;,&quot;error&quot;:&quot;Ошибка запроса&quot;,&quot;locate&quot;:&quot;Определить местоположение&quot;,&quot;clear&quot;:&quot;Очистить&quot;},&quot;_label&quot;:&quot;&quot;,&quot;_latName&quot;:&quot;Place[latitude]&quot;,&quot;_lngName&quot;:&quot;Place[longitude]&quot;}">
-
-    <div class="geo-quick" data-role="quick">
-        <label class="geo-quick-label" for="geo-address-fdf125a4-quick">
-            Адрес        </label>
-        <div class="geo-quick-row">
-            <input
-                type="text"
-                id="geo-address-fdf125a4-quick"
-                class="geo-quick-input"
-                data-role="quick-input"
-                autocomplete="off"
-                spellcheck="false"
-                value=""
-                placeholder="Начните вводить: город, улица, дом"
-                aria-describedby="geo-address-fdf125a4-hint"
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2 small text-body-secondary"
             >
-            <button type="button" class="geo-btn" data-role="locate" title="Определить местоположение">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>                Моё место            </button>
-            <button type="button" class="geo-btn" data-role="clear" title="Очистить">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>            </button>
+            <code data-role="position-label">56.8389, 60.6057</code>            <span data-role="position-hint"></span>
         </div>
-        <p id="geo-address-fdf125a4-hint" class="geo-position" style="margin:8px 0 0">
-            Выберите подсказку или заполните списки ниже — оба способа пишут в одни и те же поля.        </p>
-    </div>
 
-    <div class="geo-cascade" data-role="cascade">
-                    <div class="geo-field" data-role="field" data-level="country">
-                <label class="geo-field-label" for="geo-address-fdf125a4-country">
-                    Страна                </label>
-                <select
-                    id="geo-address-fdf125a4-country"
-                    name="Place[country_id]"
-                    class="geo-field-select"
-                    data-level="country"
-                                    >
-                    <option value="">—</option>
-                                            <option
-                            value="11"
-                                                    >Новая Зеландия</option>
-                                            <option
-                            value="10"
-                                                    >Россия</option>
-                                    </select>
-                <span data-role="list" hidden></span>
-            </div>
-                    <div class="geo-field" data-role="field" data-level="region">
-                <label class="geo-field-label" for="geo-address-fdf125a4-region">
-                    Регион                </label>
-                <select
-                    id="geo-address-fdf125a4-region"
-                    name="Place[region_id]"
-                    class="geo-field-select"
-                    data-level="region"
-                                    >
-                    <option value="">—</option>
-                                            <option
-                            value="6"
-                                                    >Свердловская область</option>
-                                    </select>
-                <span data-role="list" hidden></span>
-            </div>
-                    <div class="geo-field" data-role="field" data-level="city">
-                <label class="geo-field-label" for="geo-address-fdf125a4-city">
-                    Город                </label>
-                <select
-                    id="geo-address-fdf125a4-city"
-                    name="Place[city_id]"
-                    class="geo-field-select"
-                    data-level="city"
-                                    >
-                    <option value="">—</option>
-                                            <option
-                            value="7"
-                                                    >Екатеринбург</option>
-                                            <option
-                            value="8"
-                                                    >Окленд</option>
-                                    </select>
-                <span data-role="list" hidden></span>
-            </div>
-                    <div class="geo-field" data-role="field" data-level="street">
-                <label class="geo-field-label" for="geo-address-fdf125a4-street">
-                    Улица                </label>
-                <select
-                    id="geo-address-fdf125a4-street"
-                    name="Place[street_id]"
-                    class="geo-field-select"
-                    data-level="street"
-                    disabled                >
-                    <option value="">—</option>
-                                    </select>
-                <span data-role="list" hidden></span>
-            </div>
-                    <div class="geo-field" data-role="field" data-level="house">
-                <label class="geo-field-label" for="geo-address-fdf125a4-house">
-                    Дом                </label>
-                <select
-                    id="geo-address-fdf125a4-house"
-                    name="Place[house_id]"
-                    class="geo-field-select"
-                    data-level="house"
-                    disabled                >
-                    <option value="">—</option>
-                                    </select>
-                <span data-role="list" hidden></span>
-            </div>
-            </div>
+        <input type="hidden" name="geo-lookup[latitude]" value="56.8389" data-role="latitude">        <input type="hidden" name="geo-lookup[longitude]" value="60.6057" data-role="longitude">    </div>
 
-            <div class="geo-position" hidden>
-            <code data-role="position-label"></code>
-            <span data-role="position-hint"></span>
-        </div>
-    
-    <input type="hidden" name="Place[latitude]" data-role="latitude" value="">
-    <input type="hidden" name="Place[longitude]" data-role="longitude" value="">
-
-            <div class="geo-map-wrap">
-            <div class="geo-map" data-role="map" style="height:300px"></div>
+            <div class="col-12 col-lg-5">
+            <div class="geo-map border rounded" data-role="map" style="height:340px"></div>
         </div>
     </div>
-</div></div><script>/**
+                </div>
+                <div class="col-lg-4">
+                    <div class="card bg-body-tertiary border-0">
+                        <div class="card-body small">
+                            <p class="mb-2"><strong>Как проверить</strong></p>
+                            <ol class="ps-3 mb-2">
+                                <li>Введите «Екат» в поле — появится список подсказок.</li>
+                                <li>Клик по подсказке: карта переедет, маркер встанет,
+                                    списки и координаты заполнятся.</li>
+                                <li>Клик по карте: координаты и маркер обновятся,
+                                    адрес подтянется обратным поиском.</li>
+                            </ol>
+                            <p class="mb-0 text-body-secondary">
+                                Для живой работы нужны эндпоинты модуля
+                                (<code>/geo/suggest/*</code>). В этой странице они
+                                заменены заглушкой, поэтому список покажет ошибку —
+                                вёрстка и карта при этом работают.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <p class="text-body-secondary small mt-3">
+        Разметка — Bootstrap 5. Своих классов только два:
+        <code>.geo-map</code> (контейнер тайлов) и <code>.geo-quick</code>
+        (обёртка для выпадающего списка).
+    </p>
+</div>
+<script>
+/**
  * Виджет ввода адреса.
  *
  * Один компонент на два режима одной формы:
@@ -486,6 +199,7 @@
         suggestUrl: '/geo/suggest',
         resolveUrl: '/geo/resolve',
         nearbyUrl: '/geo/nearby',
+        reverseUrl: '/geo/reverse',
         minLength: 2,
         delay: 250,
         limit: 20,
@@ -554,8 +268,10 @@
         this.center = this.options.center.slice();
         this.zoom = this.options.zoom;
         this.container = container;
-        this.container.className = 'geo-map';
-        this.layers = el('div', 'geo-map-layers', this.container);
+        // класс добавляем, а не заменяем: разметку рисует виджет, и в ней
+        // уже могут быть утилиты Bootstrap (border, rounded)
+        this.container.classList.add('geo-map');
+        this.layers = el('div', 'position-absolute top-0 start-0 w-100 h-100', this.container);
         this.marker = null;
         this.position = null;
 
@@ -567,15 +283,15 @@
     MapView.prototype.build = function () {
         var self = this;
 
-        this.attribution = el('div', 'geo-map-attribution', this.container);
+        this.attribution = el('div', 'position-absolute bottom-0 end-0 m-1 px-1 rounded bg-body-secondary small text-body-secondary user-select-none', this.container);
         this.attribution.textContent = this.options.attribution;
 
-        var zoomBox = el('div', 'geo-map-zoom', this.container);
-        var plus = el('button', 'geo-map-zoom-in', zoomBox);
+        var zoomBox = el('div', 'position-absolute top-0 end-0 m-2 d-flex flex-column btn-group-vertical', this.container);
+        var plus = el('button', 'btn btn-sm btn-light border', zoomBox);
         plus.type = 'button';
         plus.innerHTML = '+';
         plus.setAttribute('aria-label', 'Zoom in');
-        var minus = el('button', 'geo-map-zoom-out', zoomBox);
+        var minus = el('button', 'btn btn-sm btn-light border', zoomBox);
         minus.type = 'button';
         minus.innerHTML = '−';
         minus.setAttribute('aria-label', 'Zoom out');
@@ -583,7 +299,7 @@
         plus.addEventListener('click', function () { self.setZoom(self.zoom + 1); });
         minus.addEventListener('click', function () { self.setZoom(self.zoom - 1); });
 
-        this.markerLayer = el('div', 'geo-map-marker', this.container);
+        this.markerLayer = el('div', 'geo-map-marker position-absolute user-select-none pointer-events-none', this.container);
         this.markerLayer.style.display = 'none';
     };
 
@@ -694,7 +410,7 @@
 
                 var wrappedX = ((tx % maxTile) + maxTile) % maxTile;
                 var img = document.createElement('img');
-                img.className = 'geo-map-tile';
+                img.className = 'geo-map-tile position-absolute user-select-none';
                 img.alt = '';
                 img.draggable = false;
                 img.src = this.options.tileUrl
@@ -946,26 +662,29 @@
         var self = this;
 
         if (!this.suggestBox) {
-            this.suggestBox = el('div', 'geo-suggest');
+            this.suggestBox = el('div', 'list-group position-absolute start-0 end-0 shadow-sm overflow-auto');
+            this.suggestBox.style.top = 'calc(100% + 4px)';
+            this.suggestBox.style.zIndex = '1050';
+            this.suggestBox.style.maxHeight = '320px';
             this.quick.appendChild(this.suggestBox);
         }
 
         this.suggestBox.innerHTML = '';
 
         if (message) {
-            var hint = el('div', 'geo-suggest-empty', this.suggestBox);
+            var hint = el('div', 'list-group-item text-body-secondary small', this.suggestBox);
             hint.textContent = message;
         }
 
         results.forEach(function (item) {
-            var row = el('button', 'geo-suggest-item', self.suggestBox);
+            var row = el('button', 'list-group-item list-group-item-action d-flex justify-content-between align-items-baseline gap-3 text-start', self.suggestBox);
             row.type = 'button';
 
-            var text = el('span', 'geo-suggest-text', row);
+            var text = el('span', '', row);
             text.textContent = item.text;
 
             if (item.hint) {
-                var extra = el('span', 'geo-suggest-hint', row);
+                var extra = el('span', 'small text-body-secondary flex-shrink-0', row);
                 extra.textContent = item.hint;
             }
 
@@ -1020,9 +739,14 @@
             this.loadOptions('house', { street: item.id });
         }
 
-        if (item.latitude !== null && item.latitude !== undefined && this.map) {
-            this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
-            this.map.setMarker(item.latitude, item.longitude);
+        // Координаты выбранного места пишем через setPosition, а не дёргаем
+        // карту напрямую: иначе маркер вставал, а <input name="...latitude">
+        // оставался пустым, и форма сохранялась без точки на карте.
+        if (item.latitude !== null && item.latitude !== undefined) {
+            this.setPosition(item.latitude, item.longitude);
+            if (this.map) {
+                this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
+            }
         }
 
         this.quickInput.value = this.composeLabel();
@@ -1233,7 +957,66 @@
 
         if (userPick) {
             this.locateByCoordinates(lat, lng);
+            this.reverseGeocode(lat, lng);
         }
+    };
+
+    /**
+     * Клик по карте: спрашиваем, что это за место, и заполняем строку
+     * адреса. Раньше при клике появлялись только координаты — приходилось
+     * вручную искать тот же адрес в подсказках.
+     */
+    GeoAddressInput.prototype.reverseGeocode = function (lat, lng) {
+        var self = this;
+
+        if (!this.options.reverseUrl) return;
+
+        fetch(this.options.reverseUrl + '?' + encode({ lat: lat, lng: lng }), {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin'
+        }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            if (!data) return;
+
+            var hint = self.element.querySelector('[data-role="position-hint"]');
+
+            if (data.city) {
+                // город есть в нашей базе — подставляем его в каскад,
+                // чтобы форма знала city_id
+                self.setValue('city', data.city.id, data.city.text);
+
+                if (data.city.region) {
+                    self.loadOptions('region', {});
+                }
+
+                self.quickInput.value = self.composeLabel();
+                self.refreshLabels();
+                self.notify();
+
+                if (hint) {
+                    hint.textContent = data.city.text +
+                        (data.city.distance !== undefined ? ' · ' + data.city.distance + ' km' : '');
+                }
+
+                return;
+            }
+
+            // города нет — показываем адрес из OpenStreetMap как подсказку
+            if (data.address) {
+                var label = data.address.displayName || '';
+
+                if (label !== '') {
+                    self.quickInput.value = label;
+                }
+
+                if (hint) {
+                    hint.textContent = label;
+                }
+            } else if (hint) {
+                hint.textContent = '';
+            }
+        }).catch(function () {});
     };
 
     GeoAddressInput.prototype.locateByCoordinates = function (lat, lng) {
@@ -1396,4 +1179,7 @@
     window.GeoAddressInput = GeoAddressInput;
     window.GeoAddressMap = MapView;
 })(window, document);
-</script></body></html>
+
+</script>
+</body>
+</html>
