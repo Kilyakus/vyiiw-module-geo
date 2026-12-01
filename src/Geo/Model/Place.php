@@ -250,4 +250,167 @@ class Place extends ActiveRecord
 
         return $class::findOne($this->owner_id);
     }
+
+    /**
+     * Точка объекта по строке адреса.
+     *
+     * В старом коде это делал `MapsController::actionCreateStreet()`:
+     * разбирал `$_POST['MapsStreet']` по полям, писал `MapsStreetAssign`,
+     * и если хоть одно поле не пришло — создавал запись с нулями. Здесь
+     * один вызов: адрес разбирается тем же импортёром, что и в админке,
+     * недостающие записи создаются сверху вниз в транзакции.
+     *
+     *     $place = Place::fromAddress('catalog_item', 42, 'Екатеринбург, Ленина 1');
+     *
+     * Координаты:
+     *  - если переданы готовые `$latitude`/`$longitude` — берём их
+     *    (точка клика по карте);
+     *  - иначе — координаты дома из разобранного адреса, а если и их нет,
+     *    то центра города.
+     *
+     * @param string      $ownerType
+     * @param int         $ownerId
+     * @param string      $address
+     * @param float|null  $latitude
+     * @param float|null  $longitude
+     * @param array       $options title, address_note, is_active
+     *
+     * @return self|null null — адрес не разобрался
+     */
+    public static function fromAddress($ownerType, $ownerId, $address, $latitude = null, $longitude = null, array $options = [])
+    {
+        // тот же сервис, что и в админке: своя база → геокодер → запись
+        $resolver = Yii::createObject(\vyiiw\geo\Service\LocalityResolver::class);
+
+        $resolved = $resolver->resolve($address, [
+            // создавать недостающие записи: без этого адрес «Академгородок,
+            // 12» не превратится в строки справочника
+            'autofill' => $options['autofill'] ?? true,
+        ]);
+
+        if (empty($resolved['display']) && empty($resolved['city'])) {
+            return null;
+        }
+
+        $place = new self();
+        $place->owner_type = (string) $ownerType;
+        $place->owner_id = (int) $ownerId;
+
+        foreach (['country', 'region', 'city', 'street', 'house'] as $level) {
+            $model = $resolved[$level] ?? null;
+
+            if ($model !== null) {
+                $place->{$level . '_id'} = (int) $model->id;
+            }
+        }
+
+        $place->title = (string) ($options['title'] ?? ($resolved['display'] ?? $address));
+
+        if (isset($options['address_note'])) {
+            $place->address_note = $options['address_note'];
+        }
+
+        $place->is_active = array_key_exists('is_active', $options) ? (bool) $options['is_active'] : true;
+
+        // координаты: точка клика важнее, чем центр дома; центр города —
+        // запасной вариант, когда ни того, ни другого нет
+        [$lat, $lng] = self::coordinatesOf($resolved, $latitude, $longitude);
+
+        if ($lat !== null) {
+            $place->latitude = $lat;
+            $place->longitude = $lng;
+        }
+
+        if (!$place->save()) {
+            return null;
+        }
+
+        return $place;
+    }
+
+    /**
+     * Поставить точку объекта по строке адреса, заменив прежние.
+     *
+     * У объекта из каталога обычно одна точка, но у магазина их может
+     * быть несколько — поэтому метод не удаляет чужие строки, а только
+     * свои (`owner_type` + `owner_id`), и только если `$replace`.
+     *
+     * @param string $ownerType
+     * @param int    $ownerId
+     * @param string $address
+     * @param array  $options см. fromAddress() + replace (bool)
+     *
+     * @return self|null
+     */
+    public static function assign($ownerType, $ownerId, $address, array $options = [])
+    {
+        $place = self::fromAddress(
+            $ownerType,
+            $ownerId,
+            $address,
+            $options['latitude'] ?? null,
+            $options['longitude'] ?? null,
+            $options
+        );
+
+        if ($place === null) {
+            return null;
+        }
+
+        if (!empty($options['replace'])) {
+            self::deleteAll([
+                'and',
+                ['owner_type' => (string) $ownerType],
+                ['owner_id' => (int) $ownerId],
+                ['<>', 'id', $place->id],
+            ]);
+        }
+
+        return $place;
+    }
+
+    /**
+     * Координаты для точки: клик → дом → город.
+     *
+     * @param array      $resolved
+     * @param float|null $latitude
+     * @param float|null $longitude
+     *
+     * @return array{0: float|null, 1: float|null}
+     */
+    private static function coordinatesOf(array $resolved, $latitude, $longitude)
+    {
+        if (is_numeric($latitude) && is_numeric($longitude)) {
+            return [(float) $latitude, (float) $longitude];
+        }
+
+        foreach (['house', 'street', 'city', 'region', 'country'] as $level) {
+            $model = $resolved[$level] ?? null;
+
+            if ($model === null) {
+                continue;
+            }
+
+            // у улицы координат нет вовсе — она получает их от города,
+            // поэтому проверяем колонку, а не полагаемся на __get()
+            if (!$model instanceof \yii\db\ActiveRecord
+                && !property_exists($model, 'latitude') && !isset($model->latitude)
+            ) {
+                continue;
+            }
+
+            try {
+                $lat = $model->latitude;
+                $lng = $model->longitude;
+            } catch (\yii\base\UnknownPropertyException $e) {
+                continue;
+            }
+
+            if ($lat !== null && $lng !== null) {
+                return [(float) $lat, (float) $lng];
+            }
+        }
+
+        return [null, null];
+    }
 }

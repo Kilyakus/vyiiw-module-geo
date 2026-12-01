@@ -38,6 +38,9 @@ use Yii;
  */
 class Country extends GeoModel
 {
+    /** @var string сущность в таблице синонимов — для латинского названия */
+    public const ALIAS_ENTITY = Alias::ENTITY_COUNTRY;
+
     /**
      * {@inheritdoc}
      */

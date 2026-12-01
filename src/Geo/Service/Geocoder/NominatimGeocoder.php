@@ -12,6 +12,7 @@
 namespace vyiiw\geo\Service\Geocoder;
 
 use vyiiw\geo\Contract\GeocoderInterface;
+use vyiiw\geo\Helper\AliasParser;
 use vyiiw\geo\Dto\GeocodeResult;
 use Yii;
 use yii\base\Component;
@@ -90,6 +91,9 @@ class NominatimGeocoder extends Component implements GeocoderInterface
             'q' => $query,
             'format' => 'jsonv2',
             'addressdetails' => 1,
+            // названия на других языках — одним запросом, без обхода XML
+            // OSM по каждому уровню, как было в старом Handle::xml2array()
+            'namedetails' => 1,
             'limit' => (int) ($options['limit'] ?? $this->limit),
             'accept-language' => $options['language'] ?? $this->language,
         ];
@@ -143,6 +147,7 @@ class NominatimGeocoder extends Component implements GeocoderInterface
             'lon' => (float) $longitude,
             'format' => 'jsonv2',
             'addressdetails' => 1,
+            'namedetails' => 1,
             'accept-language' => $options['language'] ?? $this->language,
         ];
 
@@ -153,6 +158,57 @@ class NominatimGeocoder extends Component implements GeocoderInterface
         }
 
         return $this->normalize($row);
+    }
+
+    /**
+     * Названия объекта на других языках из `namedetails`.
+     *
+     * Nominatim отдаёт теги OSM как есть: `name`, `name:ru`, `name:en`,
+     * `official_name`, `alt_name`. Нам нужны только языковые:
+     *
+     *     ["name:ru" => "Екатеринбург", "name:en" => "Yekaterinburg"]
+     *     → ["ru" => "Екатеринбург", "en" => "Yekaterinburg"]
+     *
+     * `name` без языка кладётся в `source`. Старый модуль качал для
+     * этого XML всей карточки объекта OSM и разбирал его `xml2array()`
+     * отдельным запросом на каждый уровень адреса — до десяти лишних
+     * запросов на одно геокодирование.
+     *
+     * @param array $row
+     *
+     * @return array<string, string>
+     */
+    protected function translations(array $row)
+    {
+        if (!isset($row['namedetails']) || !is_array($row['namedetails'])) {
+            return [];
+        }
+
+        $out = [];
+
+        foreach ($row['namedetails'] as $tag => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            $tag = (string) $tag;
+
+            if ($tag === 'name') {
+                $out['source'] = (string) $value;
+                continue;
+            }
+
+            // name:ru, name:en, name:be-tarask — берём всё, кроме служебных
+            if (strncmp($tag, 'name:', 5) === 0) {
+                $language = substr($tag, 5);
+
+                if ($language !== '') {
+                    $out[$language] = (string) $value;
+                }
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -210,6 +266,11 @@ class NominatimGeocoder extends Component implements GeocoderInterface
         $result->latitude = isset($row['lat']) ? (float) $row['lat'] : null;
         $result->longitude = isset($row['lon']) ? (float) $row['lon'] : null;
         $result->displayName = isset($row['display_name']) ? (string) $row['display_name'] : null;
+        $result->translations = $this->translations($row);
+        $result->aliases = AliasParser::fromNamedetails(
+            isset($row['namedetails']) && is_array($row['namedetails']) ? $row['namedetails'] : [],
+            $result->city ?? $result->region ?? $result->country
+        );
         $result->raw = $row;
 
         // если район совпал с городом — это не район

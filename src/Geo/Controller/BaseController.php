@@ -48,11 +48,12 @@ abstract class BaseController extends Controller
     {
         parent::init();
 
-        // Контроллер живёт внутри модуля: его id — это `geo/country`,
-        // поэтому `createUrl(['index'])` даёт верный маршрут.
-        if ($this->module !== null) {
-            $this->module->setViewPath($this->module->getViewPath());
-        }
+        // `Module::getViewPath()` возвращает абсолютный путь, а
+        // `setViewPath()` того же модуля перезаписывает свойство —
+        // повторный вызов `getViewPath()` внутри `getViewPath()`
+        // контроллера превращал его в пустую строку, и Yii падал с
+        // «The directory does not exist». Настройка не нужна вовсе:
+        // `Module::getViewPath()` и так возвращает нужный путь.
 
         $this->layout = $this->resolveLayout();
     }

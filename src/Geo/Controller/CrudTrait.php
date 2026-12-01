@@ -11,6 +11,8 @@
 
 namespace vyiiw\geo\Controller;
 
+use vyiiw\geo\Helper\AliasParser;
+use vyiiw\geo\Model\Alias;
 use Yii;
 use yii\web\Response;
 
@@ -82,6 +84,8 @@ trait CrudTrait
         $model = new $class();
 
         if ($this->populate($model) && $model->save()) {
+            $this->saveAliases($model);
+
             Yii::$app->session->setFlash('success', Yii::t('geo', 'Record created.'));
 
             return $this->redirectAfterSave($model);
@@ -104,6 +108,8 @@ trait CrudTrait
         $model = $this->findModel($this->modelClass(), $id);
 
         if ($this->populate($model) && $model->save()) {
+            $this->saveAliases($model);
+
             Yii::$app->session->setFlash('success', Yii::t('geo', 'Changes saved.'));
 
             return $this->redirectAfterSave($model);
@@ -156,6 +162,44 @@ trait CrudTrait
         $model->load($request->post());
 
         return true;
+    }
+
+    /**
+     * Сохранить синонимы из поля «Синонимы».
+     *
+     * Поле приходит как `aliases` строкой через запятую. Заменяются
+     * только ручные синонимы — те, что администратор видел в поле.
+     * Автоматические (латиница) и импортированные из OSM остаются,
+     * иначе одна правка города стирала бы поиск по латинице и по
+     * `old_name`.
+     *
+     * Модель без сущности в `geo_alias` (дом) поле не обрабатывает.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return void
+     */
+    protected function saveAliases($model)
+    {
+        $input = Yii::$app->request->post('aliases');
+
+        // поля не было в форме — не трогаем вовсе, иначе `null` превратится
+        // в пустой список и сотрёт всё, что было
+        if ($input === null) {
+            return;
+        }
+
+        if (!method_exists($model, 'aliasEntity')) {
+            return;
+        }
+
+        $entity = $model::aliasEntity();
+
+        if ($entity === null || $model->getPrimaryKey() === null) {
+            return;
+        }
+
+        Alias::replace($entity, (int) $model->getPrimaryKey(), AliasParser::parse($input));
     }
 
     /**

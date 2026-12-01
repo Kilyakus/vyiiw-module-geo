@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Model;
 
+use vyiiw\geo\Behavior\LatinAliasBehavior;
 use vyiiw\geo\Helper\TableNameHelper;
 use Yii;
 use yii\behaviors\TimestampBehavior;
@@ -118,7 +119,40 @@ abstract class GeoModel extends ActiveRecord
                     ActiveRecord::EVENT_BEFORE_UPDATE => ['updated_at'],
                 ],
             ],
+            /*
+             * Латинское написание названия само попадает в geo_alias:
+             * «Ekaterinburg» → Екатеринбург без отдельной колонки name_en,
+             * которую всё равно никто не заполняет. Entity берётся из
+             * константы класса (ENTITY_CITY и т. п. в Alias).
+             */
+            'latinAlias' => static::aliasEntity() !== null
+                ? [
+                    'class' => LatinAliasBehavior::class,
+                    'entity' => static::aliasEntity(),
+                ]
+                : [
+                    // модель без сущности в geo_alias (дом): поведение
+                    // подключается, но ничего не пишет
+                    'class' => LatinAliasBehavior::class,
+                    'entity' => null,
+                ],
         ];
+    }
+
+    /**
+     * Сущность этой модели в таблице синонимов.
+     *
+     * @return string|null
+     */
+    public static function aliasEntity()
+    {
+        // константа объявлена не у всех моделей (у дома сущности в
+        // geo_alias нет) — проверяем существование, а не только значение
+        if (!defined('static::ALIAS_ENTITY')) {
+            return null;
+        }
+
+        return static::ALIAS_ENTITY;
     }
 
     /**

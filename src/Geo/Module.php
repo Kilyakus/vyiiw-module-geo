@@ -146,6 +146,16 @@ class Module extends BaseModule implements BootstrapInterface
     public $autofill = true;
 
     /**
+     * Разрешить посетителям предлагать синонимы названий.
+     *
+     * `POST /geo/suggest/alias`. По умолчанию выключено: эндпоинт без
+     * ограничений — это способ засорить справочник чужими названиями.
+     *
+     * @var bool
+     */
+    public $allowAliasSuggestions = false;
+
+    /**
      * Минимальная длина запроса для автодополнения.
      *
      * @var int

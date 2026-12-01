@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Model;
 
+use vyiiw\geo\Helper\AliasParser;
 use vyiiw\geo\Helper\TableNameHelper;
 use vyiiw\geo\Query\AliasQuery;
 use Yii;
@@ -48,6 +49,15 @@ class Alias extends ActiveRecord
     /** @var string */
     public const ENTITY_STREET = 'street';
 
+    /** @var string введён администратором в админке */
+    public const SOURCE_MANUAL = 'manual';
+
+    /** @var string пришёл из `namedetails` при импорте из OSM */
+    public const SOURCE_OSM = 'osm';
+
+    /** @var string латинская форма названия, пишется поведением после save */
+    public const SOURCE_AUTO = 'auto';
+
     /**
      * {@inheritdoc}
      */
@@ -83,10 +93,16 @@ class Alias extends ActiveRecord
             [['name'], 'trim'],
             [['name'], 'string', 'max' => 255],
             [['language'], 'string', 'max' => 8],
+            [['source'], 'in', 'range' => [self::SOURCE_MANUAL, self::SOURCE_OSM, self::SOURCE_AUTO]],
+            [['source'], 'default', 'value' => self::SOURCE_MANUAL],
             [['name_normalized'], 'string', 'max' => 255],
             [
-                ['entity', 'entity_id', 'name_normalized'],
+                ['name_normalized'],
                 'unique',
+                // без targetAttribute валидатор строит условие по всем трём
+                // полям, включая `entity_id`: синоним «Мск» у города 11
+                // считался бы существующим и у города 12
+                'targetAttribute' => ['entity', 'entity_id', 'name_normalized'],
                 'message' => Yii::t('geo', 'This alias already exists for the object.'),
             ],
         ];
@@ -104,6 +120,7 @@ class Alias extends ActiveRecord
             'name' => Yii::t('geo', 'Alias'),
             'name_normalized' => Yii::t('geo', 'Normalized alias'),
             'language' => Yii::t('geo', 'Language'),
+            'source' => Yii::t('geo', 'Source'),
         ];
     }
 
@@ -121,10 +138,36 @@ class Alias extends ActiveRecord
      */
     public function beforeSave($insert)
     {
-        $this->name = trim((string) $this->name);
-        $this->name_normalized = GeoModel::normalize($this->name);
+        $this->normalizeName();
 
         return parent::beforeSave($insert);
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * `name_normalized` нужен валидатору `unique` ещё до сохранения:
+     * `beforeSave()` выполняется уже после валидации, и без этого поле
+     * приходило в валидатор пустым — тогда `unique` сверял пустую строку
+     * со всеми пустыми строками таблицы, и **первый же** синоним любого
+     * объекта отклонялся как «уже существует».
+     */
+    public function beforeValidate()
+    {
+        $this->normalizeName();
+
+        return parent::beforeValidate();
+    }
+
+    /**
+     * Привести название и нормализованную форму в порядок.
+     *
+     * @return void
+     */
+    protected function normalizeName()
+    {
+        $this->name = trim((string) $this->name);
+        $this->name_normalized = GeoModel::normalize($this->name);
     }
 
     /**
@@ -145,33 +188,57 @@ class Alias extends ActiveRecord
     /**
      * Сохранить набор синонимов для объекта, не дублируя существующие.
      *
-     * @param string $entity
-     * @param int    $entityId
-     * @param array  $names
-     * @param string|null $language
+     * @param string      $entity
+     * @param int         $entityId
+     * @param array       $names    список имён или карта «имя => язык»
+     * @param string|null $language язык для всех имён сразу
+     * @param string      $source   manual | osm | auto
      *
      * @return int сколько записей добавлено
      */
-    public static function sync($entity, $entityId, array $names, $language = null)
+    public static function sync($entity, $entityId, array $names, $language = null, $source = self::SOURCE_MANUAL)
     {
         $added = 0;
-        $existing = self::find()
-            ->forEntity($entity, $entityId)
-            ->select('name_normalized')
-            ->column();
 
-        $existing = array_flip($existing);
+        // карта нормализованное имя → существующая запись: нужна и чтобы
+        // не дублировать, и чтобы дописать язык там, где его не было
+        $existing = [];
 
-        foreach ($names as $name) {
+        foreach (self::find()->forEntity($entity, $entityId)->all() as $alias) {
+            $existing[$alias->name_normalized] = $alias;
+        }
+
+        foreach ($names as $key => $value) {
+            // две формы входа: список имён и карта «имя => язык»
+            if (is_string($key)) {
+                $name = $key;
+                $itemLanguage = $value;
+            } else {
+                $name = $value;
+                $itemLanguage = $language;
+            }
+
             $name = trim((string) $name);
 
-            if ($name === '') {
+            if (mb_strlen($name, 'UTF-8') < 2) {
                 continue;
             }
 
             $normalized = GeoModel::normalize($name);
 
+            if ($normalized === '') {
+                continue;
+            }
+
             if (isset($existing[$normalized])) {
+                // синоним уже есть — дозаполняем язык, если он известен,
+                // а у записи его не было («Ekaterinburg» без языка,
+                // пришедший из name:en позже)
+                if ($itemLanguage !== null && $existing[$normalized]->language === null) {
+                    $existing[$normalized]->language = $itemLanguage;
+                    $existing[$normalized]->save(false, ['language']);
+                }
+
                 continue;
             }
 
@@ -179,15 +246,96 @@ class Alias extends ActiveRecord
             $alias->entity = $entity;
             $alias->entity_id = $entityId;
             $alias->name = $name;
-            $alias->language = $language;
+            $alias->language = $itemLanguage;
+            $alias->source = $source;
 
             if ($alias->save()) {
-                $existing[$normalized] = true;
+                $existing[$normalized] = $alias;
                 $added++;
             }
         }
 
         return $added;
+    }
+
+    /**
+     * Заменить набор синонимов целиком (для формы в админке).
+     *
+     * `sync()` только добавляет, потому что при импорте из OSM удалять
+     * ничего нельзя: там приходят новые варианты, а старые остаются
+     * верными. Админка — другое дело: если администратор убрал строку
+     * из поля, синоним должен исчезнуть.
+     *
+     * Но автоматические латинские синонимы, которые пишет
+     * [[\vyiiw\geo\Behavior\LatinAliasBehavior]], терять нельзя: они
+     * появляются после сохранения и в поле админки их не видно — иначе
+     * каждая правка города стирала бы поиск по латинице.
+     *
+     * @param string   $entity
+     * @param int      $entityId
+     * @param string[] $names
+     *
+     * @return array{added: int, removed: int}
+     */
+    public static function replace($entity, $entityId, array $names)
+    {
+        $names = AliasParser::clean($names);
+        $wanted = [];
+
+        foreach ($names as $name) {
+            $wanted[GeoModel::normalize($name)] = true;
+        }
+
+        $removed = 0;
+
+        foreach (self::find()->forEntity($entity, $entityId)->all() as $alias) {
+            if (isset($wanted[$alias->name_normalized])) {
+                continue;
+            }
+
+            // автоматические (латиница) и импортированные (OSM) не
+            // трогаем: администратор их не видел в поле и не удалял
+            if ($alias->source !== self::SOURCE_MANUAL) {
+                continue;
+            }
+
+            $alias->delete();
+            $removed++;
+        }
+
+        $added = self::sync($entity, $entityId, $names, null, self::SOURCE_MANUAL);
+
+        return ['added' => $added, 'removed' => $removed];
+    }
+
+    /**
+     * Синонимы объекта как список строк.
+     *
+     * @param string $entity
+     * @param int    $entityId
+     * @param bool   $withLanguage добавлять «Москва (ru)»
+     *
+     * @return string[]
+     */
+    public static function namesOf($entity, $entityId, $withLanguage = false, $source = null)
+    {
+        $query = self::find()->forEntity($entity, $entityId)->orderBy(['id' => SORT_ASC]);
+
+        if ($source !== null) {
+            $query->andWhere(['source' => $source]);
+        }
+
+        $rows = $query->all();
+
+        $out = [];
+
+        foreach ($rows as $row) {
+            $out[] = $withLanguage && $row->language !== null
+                ? $row->name . ' (' . $row->language . ')'
+                : $row->name;
+        }
+
+        return $out;
     }
 
     /**

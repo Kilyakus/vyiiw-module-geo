@@ -22,12 +22,14 @@ SQL Server. Сторонних пакетов нет — только `yiisoft/y
 | Раздел | Содержимое |
 |---|---|
 | `src/Geo/Model` | 9 моделей: `Country`, `Region`, `City`, `Street`, `House`, `Place`, `Alias`, `CityAssign` + база `GeoModel` |
-| `src/Geo/Query` | выборки: `nearby()` (гаверсинус), `withinBounds()`, `matching()` по синонимам, `forOwner()` |
-| `src/Geo/Service` | `AddressImporter` (адрес → строки БД), `LocalityResolver` (гибрид БД/OSM), `NominatimGeocoder` |
+| `src/Geo/Query` | выборки: `nearby()` (гаверсинус), `withinBounds()`, `matching()` по синонимам, `forOwner()`, `Counts` (счётчики по уровням одним запросом) |
+| `src/Geo/Service` | `AddressImporter` (адрес → строки БД), `LocalityResolver` (гибрид БД/OSM), `GeoLookup` (запись по id **или** названию), `NominatimGeocoder` |
+| `src/Geo/Helper` | `Transliterator` (латиница в обе стороны), `Inflector` (падежи для SEO-шаблонов) |
 | `src/Geo/Widget` | `GeoAddressInput` — поле адреса: строка, каскад и карта на одной форме |
 | `src/Geo/Controller` | публичное автодополнение + админка: CRUD, импорт, проверка адресов |
-| `src/Geo/Migration` | 8 таблиц, InnoDB/utf8mb4, внешние ключи |
-| `src/Geo/Behavior` | своё поведение nested sets (контракт `creocoder`) |
+| `src/Geo/Migration` | 8 таблиц + 1 добавление колонки, InnoDB/utf8mb4, внешние ключи |
+| `src/Geo/Behavior` | своё поведение nested sets (контракт `creocoder`), `LatinAliasBehavior` |
+| `src/Geo/Widget` | `GeoAddressInput` (поле адреса), `AliasInput` (синонимы в карточке) |
 | `src/Geo/resources` | шаблоны, 1 CSS + 1 JS виджета, переводы `ru` |
 
 ## Что это заменяет
@@ -45,6 +47,27 @@ SQL Server. Сторонних пакетов нет — только `yiisoft/y
 | `$_COOKIE['geocodingCall']` как ограничитель частоты | общий счётчик в кэше и `User-Agent` по политике Nominatim |
 | Leaflet + Select2 с CDN (~400 КБ, падение без интернета) | свои 2 файла, карта тайлами без библиотек |
 | `foreach` + `return` в цикле, `$city->primaryKey` до инициализации, `MapsCountry::find($id)` | обычные действия Yii, `findOne()`, 55 классов с рабочим автозагрузчиком |
+
+## Что перенесено из старого модуля
+
+Подробный разбор — в `../CHANGES-old-to-new.md` рядом с архивом модуля.
+Коротко:
+
+| Что | Где |
+|---|---|
+| Счётчики объектов по уровням (было: запрос на каждый пункт меню) | `Query/Counts`, `GET /geo/suggest/counts` |
+| Поиск по латинице без заполнения `name_en` | `Helper/Transliterator`, `whereTerm()` в четырёх Query |
+| Автоматические латинские синонимы при сохранении | `Behavior/LatinAliasBehavior` |
+| Цепочка «адрес → страна, регион, город, улица, дом» | `Place::fromAddress()`, `LocalityResolver::resolve()` |
+| Привязка объекта к городам (было: `LIKE` по числовому id) | `CityAssign::assign()`, `cityOf()` |
+| Обратный адрес без записи в справочник | `LocalityResolver::locate()`, `GET /geo/suggest/locate` |
+| Ответ подсказки с `ancestors` **и** `parents` | `LocalityResolver::formatOne()` |
+| Запись по id **или** названию (`Geo::country($idOrName)`) | `Service/GeoLookup` |
+| Переводы названий из OSM (`name_en` при импорте) | `namedetails=1`, `GeocodeResult::$translations` |
+| Склонения для SEO-шаблонов (было: `morphos\Russian`) | `Helper/Inflector` |
+| Синонимы названий: сбор `alt_name`/`old_name`/`int_name`/`name:*` из OSM | `Helper/AliasParser`, `AddressImporter::fillAliases()` |
+| Поле «Синонимы» в админке с разделением ручных, OSM и автоматических | `Widget/AliasInput`, `Alias::replace()` |
+| Приём синонимов от посетителей (`POST /geo/suggest/alias`) | `SuggestController::actionAlias()` |
 
 ## Виджет
 

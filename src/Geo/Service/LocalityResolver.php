@@ -338,6 +338,125 @@ class LocalityResolver extends Component
     }
 
     /**
+     * Дозавести дом, номер которого есть в адресе, но не в справочнике.
+     *
+     * Номер ищется в хвосте строки: «Ленина 1», «Ленина д. 1», «Ленина, 1».
+     * Если номера нет — ничего не делает.
+     *
+     * @param string $address
+     * @param Street $street
+     *
+     * @return House|null
+     */
+    protected function createHouse($address, Street $street)
+    {
+        if (preg_match('/(?:^|[,\s])(?:д\.?\s*)?(\d+[а-яa-z]?(?:\s*\/\s*\d+)?)\s*$/iu', trim($address), $m) !== 1) {
+            return null;
+        }
+
+        $number = trim($m[1]);
+
+        $existing = House::find()
+            ->active()
+            ->whereNumber($number)
+            ->whereStreet($street->id)
+            ->one();
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $house = new House();
+        $house->street_id = $street->id;
+        $house->number = $number;
+        $house->is_active = true;
+
+        // точка дома — точка улицы: у улиц координат нет, у города —
+        // центр, и он заведомо точнее, чем ничего
+        if ($street->city !== null) {
+            $house->latitude = $street->city->latitude;
+            $house->longitude = $street->city->longitude;
+        }
+
+        if (!$house->save()) {
+            return null;
+        }
+
+        return $house;
+    }
+
+    /**
+     * Обратный адрес: координаты → названия уровней, без записи в базу.
+     *
+     * В старом `MapsController::getLocate()` наоборот: сперва искал город
+     * по усечённым до четырёх знаков координатам (`substr($latitude, 0, 4)` —
+     * «56.83» превращалось в «56.8», а «-56.83» в «-56.»), при промахе
+     * звал геокодер и **создавал** записи. Здесь два разных метода:
+     * `locate()` только отвечает, `cityByCoordinates()` — находит город,
+     * импорт — отдельно, через `AddressImporter`.
+     *
+     * @param float $latitude
+     * @param float $longitude
+     * @param array $options радиус поиска города
+     *
+     * @return array{country: Country|null, region: Region|null, city: City|null, street: Street|null, house: House|null, display: string|null}|null
+     */
+    public function locate($latitude, $longitude, array $options = [])
+    {
+        $latitude = (float) $latitude;
+        $longitude = (float) $longitude;
+
+        $radius = (int) ($options['radius'] ?? $this->radius());
+        $city = City::find()->active()->roots()->nearest($latitude, $longitude, $radius);
+
+        // в справочнике нет города рядом — спрашиваем геокодер,
+        // но ничего не записываем: это операция «показать», не «завести»
+        $geocoded = null;
+
+        if ($city === null && $this->getGeocoder()->isEnabled()) {
+            $geocoded = $this->getGeocoder()->reverse($latitude, $longitude);
+        }
+
+        $resolved = [
+            'country' => $city !== null ? $city->country : null,
+            'region' => $city !== null ? $city->region : null,
+            'city' => $city,
+            'street' => null,
+            'house' => null,
+            'display' => $city !== null ? $city->getFullName() : null,
+        ];
+
+        if ($geocoded !== null) {
+            // названия домов и улиц из геокодера — как есть, без записи
+            $resolved['street'] = $geocoded->street !== null ? (object) [
+                'id' => null,
+                'name' => $geocoded->street,
+                'latitude' => $geocoded->latitude,
+                'longitude' => $geocoded->longitude,
+            ] : null;
+
+            $resolved['house'] = $geocoded->house !== null ? (object) [
+                'id' => null,
+                'name' => $geocoded->house,
+                'latitude' => $geocoded->latitude,
+                'longitude' => $geocoded->longitude,
+            ] : null;
+
+            if ($resolved['city'] === null && $geocoded->city !== null) {
+                $resolved['city'] = (object) ['id' => null, 'name' => $geocoded->city];
+            }
+
+            $resolved['display'] = $geocoded->toDisplayString();
+        }
+
+        if ($resolved['display'] === null) {
+            return null;
+        }
+
+        return $resolved;
+    }
+
+    /**
      * Разобрать адрес одной строкой и найти его в справочниках.
      *
      * @param string $address
@@ -364,6 +483,15 @@ class LocalityResolver extends Component
         $local = $this->resolveLocal($address);
 
         if ($local['city'] !== null || $local['street'] !== null) {
+            // улица нашлась, а дома в справочнике нет — заводим, если
+            // разрешено. Старый `MapsController::actionCreateStreet()`
+            // делал только это и только для улиц; здесь тот же шаг, но
+            // ещё и для номера, иначе адрес «Ленина 1» теряет дом.
+            if ($autofill && $local['street'] !== null && $local['house'] === null) {
+                $house = $this->createHouse($address, $local['street']);
+                $local['house'] = $house;
+            }
+
             $local['display'] = $this->displayOf($local);
 
             return $local;
@@ -437,6 +565,38 @@ class LocalityResolver extends Component
         $parts = array_values($parts);
 
         foreach (array_reverse($parts) as $part) {
+            // «Ленина 1» — улица и номер дома в одном фрагменте: так пишут
+            // в одной строке чаще, чем через запятую. Разделяем хвостовой
+            // номер, иначе поиск по «Ленина 1» не находит ни улицу, ни дом.
+            if ($result['street'] === null
+                && preg_match('/^(.+?)\s+(\d+[а-яa-z]?(?:\s*\/\s*\d+)?)$/iu', $part, $split) === 1
+            ) {
+                $street = Street::find()->active()->whereTerm(trim($split[1]))->one();
+
+                if ($street !== null) {
+                    $result['street'] = $street;
+
+                    if ($result['city'] === null && $street->city_id !== null) {
+                        $result['city'] = City::findOne($street->city_id);
+                        $result['region'] = $result['city']->region ?? null;
+
+                        if ($result['country'] === null) {
+                            $result['country'] = $result['city']->country ?? null;
+                        }
+                    }
+
+                    if ($result['house'] === null) {
+                        $result['house'] = House::find()
+                            ->active()
+                            ->whereNumber($split[2])
+                            ->whereStreet($street->id)
+                            ->one();
+                    }
+
+                    continue;
+                }
+            }
+
             if ($result['house'] === null && preg_match('/^\d+[а-яa-z]?(\s*\/\s*\d+)?$/iu', $part)) {
                 $result['house'] = House::find()
                     ->active()
@@ -629,6 +789,18 @@ class LocalityResolver extends Component
         // страны и адрес соберётся не полностью.
         $item['ancestors'] = $this->ancestorsOf($level, $model);
 
+        // `parents` — плоская карта «уровень → id». Старый виджет читал
+        // именно её (`data.parents.city`), и сторонние формы, написанные
+        // под него, продолжают работать без переделки. Содержимое то же,
+        // что в `ancestors`, плюс id самого выбранного объекта.
+        $item['parents'] = [];
+
+        foreach ($item['ancestors'] as $ancestor) {
+            $item['parents'][$ancestor['level']] = (int) $ancestor['id'];
+        }
+
+        $item['parents'][$level] = (int) $model->getPrimaryKey();
+
         return $item;
     }
 
@@ -645,20 +817,37 @@ class LocalityResolver extends Component
         $chain = [];
 
         if ($level === 'house' && $model instanceof House && $model->street !== null) {
+            // порядок от общего к частному: страна, регион, город, улица.
+            // Раньше город выпадал — `ancestorsOf('city')` отдаёт только
+            // страну с регионом, — и выбор дома оставлял город пустым.
             $street = $model->street;
 
             if ($street->city !== null) {
-                array_unshift($chain, ...$this->ancestorsOf('city', $street->city));
+                $chain = $this->ancestorsOf('city', $street->city);
+
+                $chain[] = [
+                    'level' => 'city',
+                    'id' => (int) $street->city->id,
+                    'text' => $street->city->getDisplayName(),
+                ];
             }
 
-            array_unshift($chain, [
+            $chain[] = [
                 'level' => 'street',
                 'id' => (int) $street->id,
                 'text' => $street->getDisplayName(),
-            ]);
+            ];
         } elseif ($level === 'street' && $model instanceof Street) {
             if ($model->city !== null) {
+                // сперва страна и регион города, затем сам город: без него
+                // выбор подсказки «Ленина» оставлял поле города пустым
                 $chain = $this->ancestorsOf('city', $model->city);
+
+                $chain[] = [
+                    'level' => 'city',
+                    'id' => (int) $model->city->id,
+                    'text' => $model->city->getDisplayName(),
+                ];
             }
         } elseif ($level === 'city' && $model instanceof City) {
             if ($model->region !== null) {

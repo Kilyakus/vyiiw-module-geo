@@ -148,4 +148,82 @@ class CityAssign extends ActiveRecord
             'owner_id' => $ownerId,
         ]);
     }
+
+    /**
+     * Привязать объект к городам (заменив прежние привязки).
+     *
+     * В старом `MapsController::getSelectCity()` это делалось двумя
+     * циклами с `deleteAll()` и повторным поиском `['like', 'map_id', $id]`
+     * на каждую строку: город `1` перетягивал привязки городов `12`, `21`,
+     * `100`. Здесь одна строка — одна пара `city_id` + владелец, и
+     * сравнение числовое.
+     *
+     * @param string $ownerType
+     * @param int    $ownerId
+     * @param int[]  $cityIds
+     *
+     * @return int сколько привязок стало
+     */
+    public static function assign($ownerType, $ownerId, array $cityIds)
+    {
+        $ownerType = (string) $ownerType;
+        $ownerId = (int) $ownerId;
+
+        $cityIds = array_values(array_unique(array_map('intval', $cityIds)));
+        $cityIds = array_filter($cityIds);
+
+        $transaction = Yii::$app->getDb()->beginTransaction();
+
+        try {
+            self::deleteAll(['owner_type' => $ownerType, 'owner_id' => $ownerId]);
+
+            foreach ($cityIds as $cityId) {
+                $assign = new self();
+                $assign->city_id = $cityId;
+                $assign->owner_type = $ownerType;
+                $assign->owner_id = $ownerId;
+                $assign->save(false);
+            }
+
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+
+            throw $e;
+        }
+
+        return count($cityIds);
+    }
+
+    /**
+     * Где показывать объект: города, к которым он привязан.
+     *
+     * @param string $ownerType
+     * @param int    $ownerId
+     *
+     * @return array<int, array{id: int, name: string, path: string}>
+     */
+    public static function citiesOf($ownerType, $ownerId)
+    {
+        $ids = self::find()
+            ->forOwner($ownerType, $ownerId)
+            ->select('city_id')
+            ->column();
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $out = [];
+
+        foreach (City::find()->where(['id' => $ids])->all() as $city) {
+            $out[] = [
+                'id' => (int) $city->id,
+                'name' => $city->getDisplayName(),
+                'path' => $city->getFullName(),
+            ];
+        }
+
+        return $out;
+    }
 }

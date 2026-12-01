@@ -53,6 +53,11 @@ final class UrlRules
             'suggest/resolve' => 'suggest/resolve',
             'suggest/reverse' => 'suggest/reverse',
             'suggest/deep' => 'suggest/deep',
+            // сколько объектов в каждом уровне — бейджи для фильтров
+            'suggest/alias' => 'suggest/alias',
+            'suggest/counts' => 'suggest/counts',
+            // обратный адрес без записи в справочник
+            'suggest/locate' => 'suggest/locate',
             'suggest/<level:[a-z]+>' => 'suggest/index',
             'suggest' => 'suggest/index',
         ];

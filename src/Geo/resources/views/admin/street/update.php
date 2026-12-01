@@ -10,6 +10,7 @@
 use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\City;
 use vyiiw\geo\Model\Street;
+use vyiiw\geo\Widget\AliasInput;
 use yii\helpers\Html;
 use yii\widgets\ActiveForm;
 
@@ -37,6 +38,13 @@ $this->params['breadcrumbs'][] = $this->title;
 <?= $form->field($model, 'name_en')->textInput(['maxlength' => true]) ?>
 <?= $form->field($model, 'type')->dropDownList(Street::typeList()) ?>
 <?= $form->field($model, 'postal_code')->textInput(['maxlength' => 16]) ?>
+
+<?= AliasInput::widget([
+    'entity' => Street::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'name' => 'aliases',
+    'ownName' => $model->name,
+]) ?>
 
 <div class="col-12 d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>

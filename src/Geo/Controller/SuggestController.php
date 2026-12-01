@@ -71,6 +71,9 @@ class SuggestController extends Controller
                 'class' => \yii\filters\VerbFilter::class,
                 'actions' => [
                     '*' => ['GET'],
+                    // предложить синоним можно только POST: иначе он
+                    // попадёт в историю, в кэш прокси и в префетч браузера
+                    'alias' => ['POST'],
                 ],
             ],
         ];
@@ -92,6 +95,212 @@ class SuggestController extends Controller
         }
 
         return $behaviors;
+    }
+
+    /**
+     * Сколько объектов привязано к каждому гео-уровню.
+     *
+     * Бейджи для фильтров: в старом `LocationsHelper::menuList()` на
+     * каждый пункт меню шёл отдельный `count()` — страна с 80 регионами
+     * давала 80 запросов. Здесь один запрос на уровень.
+     *
+     *     GET /geo/suggest/counts?level=region&country=1&owner_type=catalog_item
+     *
+     * Ответ:
+     *
+     *     {"results": [{"id": 5, "name": "Свердловская область", "count": 41}, …]}
+     *
+     * Без `country`/`region` возвращает все записи уровня.
+     *
+     * @return array
+     */
+    public function actionCounts()
+    {
+        $level = strtolower((string) $this->param('level', 'city'));
+        $ownerType = $this->param('owner_type');
+
+        $conditions = [];
+
+        if ($ownerType !== null && $ownerType !== '') {
+            $conditions['owner_type'] = (string) $ownerType;
+        }
+
+        if ($this->boolParam('only_active')) {
+            $conditions['is_active'] = true;
+        }
+
+        $country = $this->param('country');
+        $region = $this->param('region');
+
+        switch ($level) {
+            case 'country':
+                $rows = \vyiiw\geo\Query\Counts::countries($conditions);
+                break;
+
+            case 'region':
+                $rows = \vyiiw\geo\Query\Counts::regions($country !== null ? (int) $country : null, $conditions);
+                break;
+
+            case 'city':
+            case 'street':
+            case 'house':
+                if ($level === 'city') {
+                    $rows = \vyiiw\geo\Query\Counts::cities(
+                        $region !== null ? (int) $region : null,
+                        $country !== null ? (int) $country : null,
+                        $conditions
+                    );
+                } else {
+                    // улицы и дома считаем только в рамках родителя,
+                    // иначе ответ на весь справочник бессмысленно велик
+                    $rows = [];
+
+                    $counts = \vyiiw\geo\Query\Counts::forLevel($level, $conditions);
+
+                    if ($counts !== []) {
+                        $modelClass = $level === 'street'
+                            ? \vyiiw\geo\Model\Street::class
+                            : \vyiiw\geo\Model\House::class;
+
+                        // id из счётчика → имена одним запросом, а не
+                        // по запросу на каждую строку
+                        $names = $modelClass::find()
+                            ->select(['name', 'id'])
+                            ->where(['id' => array_keys($counts)])
+                            ->indexBy('id')
+                            ->column();
+
+                        foreach ($counts as $id => $total) {
+                            $rows[] = [
+                                'id' => (int) $id,
+                                'name' => (string) ($names[$id] ?? ''),
+                                'count' => (int) $total,
+                            ];
+                        }
+                    }
+                }
+                break;
+
+            default:
+                return $this->json(['error' => Yii::t('geo', 'Unknown level.')], 422);
+        }
+
+        return $this->json(['results' => $rows]);
+    }
+
+    /**
+     * Предложить синоним для записи справочника.
+     *
+     * «Пользователи ищут это место как „Екб“ — запомним». Запрос идёт
+     * через тот же путь, что и подсказки: объект обязан существовать и
+     * быть активным, иначе в базу попадёт синоним ни к чему.
+     *
+     *     POST /geo/suggest/alias   level=city&id=11&alias=Екб
+     *
+     * Модуль может запретить публичную запись (`allowAliasSuggestions`):
+     * иначе эндпоинт становится способом засорить справочник.
+     *
+     * @return array
+     */
+    public function actionAlias()
+    {
+        $module = Yii::$app->getModule('geo');
+
+        if ($module !== null && !$module->allowAliasSuggestions) {
+            return $this->json(['error' => Yii::t('geo', 'Suggesting aliases is disabled.')], 403);
+        }
+
+        $level = strtolower((string) $this->param('level', ''));
+        $id = (int) $this->param('id', 0);
+        $alias = trim((string) $this->param('alias', ''));
+
+        if ($id <= 0 || mb_strlen($alias, 'UTF-8') < 2) {
+            return $this->json(['error' => Yii::t('geo', 'An object and an alias are required.')], 422);
+        }
+
+        $map = [
+            'country' => [\vyiiw\geo\Model\Country::class, \vyiiw\geo\Model\Alias::ENTITY_COUNTRY],
+            'region' => [\vyiiw\geo\Model\Region::class, \vyiiw\geo\Model\Alias::ENTITY_REGION],
+            'city' => [\vyiiw\geo\Model\City::class, \vyiiw\geo\Model\Alias::ENTITY_CITY],
+            'street' => [\vyiiw\geo\Model\Street::class, \vyiiw\geo\Model\Alias::ENTITY_STREET],
+        ];
+
+        if (!isset($map[$level])) {
+            return $this->json(['error' => Yii::t('geo', 'Unknown level.')], 422);
+        }
+
+        [$class, $entity] = $map[$level];
+
+        $model = $class::find()->active()->andWhere(['id' => $id])->one();
+
+        if ($model === null) {
+            return $this->json(['error' => Yii::t('geo', 'Object not found.')], 404);
+        }
+
+        $normalized = \vyiiw\geo\Model\GeoModel::normalize($alias);
+
+        // синоним, совпадающий с собственным названием, бессмыслен
+        if ($normalized === \vyiiw\geo\Model\GeoModel::normalize((string) $model->getAttribute('name'))) {
+            return $this->json(['added' => false, 'reason' => 'same_as_name']);
+        }
+
+        $added = \vyiiw\geo\Model\Alias::sync(
+            $entity,
+            $id,
+            [$alias],
+            null,
+            \vyiiw\geo\Model\Alias::SOURCE_MANUAL
+        );
+
+        // сбрасываем кэш поиска: новый синоним должен находиться сразу
+        if (class_exists('yii\\caching\\TagDependency')) {
+            \yii\caching\TagDependency::invalidate(Yii::$app->getCache(), ['geo']);
+        }
+
+        return $this->json(['added' => $added > 0]);
+    }
+
+    /**
+     * Обратный адрес: координаты → названия уровней.
+     *
+     * Отличается от `reverse` тем, что не трогает справочник — только
+     * отвечает. Нужно страницам, где адрес показывается, но не заводится.
+     *
+     *     GET /geo/suggest/locate?lat=56.8389&lng=60.6057
+     *
+     * @return array
+     */
+    public function actionLocate()
+    {
+        $lat = $this->param('lat', $this->param('latitude'));
+        $lng = $this->param('lng', $this->param('longitude'));
+
+        if (!is_numeric($lat) || !is_numeric($lng)) {
+            return $this->json(['error' => Yii::t('geo', 'Coordinates are required.')], 422);
+        }
+
+        $resolver = $this->resolver();
+        $resolved = $resolver->locate((float) $lat, (float) $lng);
+
+        if ($resolved === null) {
+            return $this->json([
+                'results' => null,
+                'error' => Yii::t('geo', 'Nothing found at these coordinates.'),
+            ], 404);
+        }
+
+        return $this->json([
+            'lat' => (float) $lat,
+            'lng' => (float) $lng,
+            'results' => [
+                'country' => $this->packAny($resolved['country'] ?? null),
+                'region' => $this->packAny($resolved['region'] ?? null),
+                'city' => $this->packAny($resolved['city'] ?? null),
+                'street' => $this->packAny($resolved['street'] ?? null),
+                'house' => $this->packAny($resolved['house'] ?? null),
+            ],
+            'display' => $resolved['display'] ?? null,
+        ]);
     }
 
     /**
@@ -993,7 +1202,16 @@ class SuggestController extends Controller
      */
     protected function param($name, $default = null)
     {
-        return Yii::$app->request->get($name, $default);
+        // GET — основной источник (подсказки и так ходят GET-ом).
+        // `alias` принимает POST, и без чтения тела он не увидел бы ни
+        // уровень, ни синоним.
+        $value = Yii::$app->request->get($name);
+
+        if ($value === null) {
+            $value = Yii::$app->request->post($name);
+        }
+
+        return $value === null ? $default : $value;
     }
 
     /**
@@ -1029,6 +1247,34 @@ class SuggestController extends Controller
      *
      * @return array|null
      */
+    /**
+     * Упаковка записи справочника или названия из геокодера.
+     *
+     * `pack()` ждёт ActiveRecord; у `locate()` улица и дом приходят
+     * объектами из ответа геокодера, у них id нет.
+     *
+     * @param mixed $model
+     *
+     * @return array|null
+     */
+    protected function packAny($model)
+    {
+        if ($model === null) {
+            return null;
+        }
+
+        if ($model instanceof \yii\db\ActiveRecord) {
+            return $this->pack($model);
+        }
+
+        return [
+            'id' => $model->id ?? null,
+            'text' => (string) ($model->name ?? ''),
+            'latitude' => $model->latitude ?? null,
+            'longitude' => $model->longitude ?? null,
+        ];
+    }
+
     protected function pack($model)
     {
         if ($model === null) {

@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Query;
 
+use vyiiw\geo\Helper\Transliterator;
 /**
  * Запрос по улицам.
  */
@@ -35,10 +36,20 @@ class StreetQuery extends GeoQuery
     {
         $term = trim((string) $term);
 
-        return $this->andWhere([
+        $or = [
             'or',
             ['like', 'name', $term],
             ['like', 'name_en', $term],
-        ]);
+        ];
+
+        // «Yekaterinburg», «Alexandr», «Shcholkovo» — другие привычные
+        // написания той же русской строки
+        if (Transliterator::isLatin($term)) {
+            foreach (Transliterator::variants($term) as $variant) {
+                $or[] = ['like', 'name', $variant];
+            }
+        }
+
+        return $this->andWhere($or);
     }
 }

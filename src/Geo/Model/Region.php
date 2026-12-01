@@ -37,6 +37,9 @@ use Yii;
  */
 class Region extends GeoModel
 {
+    /** @var string сущность в таблице синонимов — для латинского названия */
+    public const ALIAS_ENTITY = Alias::ENTITY_REGION;
+
     /** @var string область */
     public const TYPE_ADMINISTRATIVE = 'administrative';
     /** @var string округ/район */

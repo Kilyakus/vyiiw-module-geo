@@ -56,6 +56,29 @@ final class GeocodeResult
     public $longitude;
     /** @var string|null */
     public $displayName;
+    /**
+     * Названия объекта на других языках: `['ru' => 'Екатеринбург', 'en' => 'Yekaterinburg']`.
+     *
+     * Старый модуль доставал их из XML-выгрузки OSM по каждому объекту
+     * (`Handle::xml2array()` + теги `name:ru`, `name:en`). Это лишний
+     * запрос на каждый уровень адреса — здесь они приходят в том же
+     * ответе через `namedetails=1`.
+     *
+     * @var array<string, string>
+     */
+    public $translations = [];
+
+    /**
+     * Синонимы названия: `[синоним => язык|null]`.
+     *
+     * Заполняется из `namedetails` OSM: `alt_name`, `old_name`,
+     * `official_name`, `int_name`, `name:*`. Основное название записи
+     * сюда не попадает.
+     *
+     * @var array<string, string|null>
+     */
+    public $aliases = [];
+
     /** @var array */
     public $raw = [];
 
@@ -85,6 +108,22 @@ final class GeocodeResult
 
         if (isset($data['longitude']) && $data['longitude'] !== '') {
             $result->longitude = (float) $data['longitude'];
+        }
+
+        if (isset($data['aliases']) && is_array($data['aliases'])) {
+            foreach ($data['aliases'] as $alias => $language) {
+                if ($alias !== '') {
+                    $result->aliases[(string) $alias] = $language !== null ? (string) $language : null;
+                }
+            }
+        }
+
+        if (isset($data['translations']) && is_array($data['translations'])) {
+            foreach ($data['translations'] as $language => $value) {
+                if ($value !== null && $value !== '') {
+                    $result->translations[(string) $language] = (string) $value;
+                }
+            }
         }
 
         $result->raw = isset($data['raw']) && is_array($data['raw']) ? $data['raw'] : $data;

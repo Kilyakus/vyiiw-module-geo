@@ -54,6 +54,9 @@ use Yii;
  */
 class City extends GeoModel
 {
+    /** @var string сущность в таблице синонимов — для латинского названия */
+    public const ALIAS_ENTITY = Alias::ENTITY_CITY;
+
     /** @var string город */
     public const TYPE_CITY = 'city';
     /** @var string посёлок городского типа */

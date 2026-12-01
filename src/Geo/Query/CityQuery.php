@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Query;
 
+use vyiiw\geo\Helper\Transliterator;
 use yii\db\Expression;
 
 /**
@@ -63,11 +64,24 @@ class CityQuery extends GeoQuery
     {
         $term = trim((string) $term);
 
-        return $this->andWhere([
+        $or = [
             'or',
             ['like', 'name', $term],
             ['like', 'name_en', $term],
-        ]);
+        ];
+
+        // «Nizhnevartovsk» и «Nizhnevartovskiy» находят «Нижневартовск»,
+        // даже если name_en пустой: латинская форма получается из русской
+        // детерминированно, руками её никто не заводит.
+        // «Yekaterinburg», «Alexandr», «Shcholkovo» — другие привычные
+        // написания той же русской строки
+        if (Transliterator::isLatin($term)) {
+            foreach (Transliterator::variants($term) as $variant) {
+                $or[] = ['like', 'name', $variant];
+            }
+        }
+
+        return $this->andWhere($or);
     }
 
     /**

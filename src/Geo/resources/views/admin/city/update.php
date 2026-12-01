@@ -11,6 +11,7 @@ use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\City;
 use vyiiw\geo\Model\Country;
 use vyiiw\geo\Model\Region;
+use vyiiw\geo\Widget\AliasInput;
 use yii\helpers\Html;
 use yii\widgets\ActiveForm;
 
@@ -50,6 +51,13 @@ $this->params['breadcrumbs'][] = $this->title;
 <div class="col-md-6 d-flex align-items-end">
     <?= $form->field($model, 'is_active')->checkbox() ?>
 </div>
+
+<?= AliasInput::widget([
+    'entity' => City::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'name' => 'aliases',
+    'ownName' => $model->name,
+]) ?>
 
 <div class="col-12 d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>

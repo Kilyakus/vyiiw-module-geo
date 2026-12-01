@@ -31,6 +31,9 @@ use Yii;
  */
 class Street extends GeoModel
 {
+    /** @var string сущность в таблице синонимов — для латинского названия */
+    public const ALIAS_ENTITY = Alias::ENTITY_STREET;
+
     /** @var string улица */
     public const TYPE_STREET = 'street';
     /** @var string проспект */

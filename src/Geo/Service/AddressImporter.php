@@ -105,6 +105,8 @@ class AddressImporter extends Component
 
             if ($country !== null) {
                 $this->fillCoordinates($country, $result);
+                $this->fillEnglishName($country, $result);
+                $this->fillAliases($country, $result);
 
                 return $country;
             }
@@ -121,6 +123,8 @@ class AddressImporter extends Component
 
         if ($country !== null) {
             $this->fillCoordinates($country, $result);
+            $this->fillEnglishName($country, $result);
+            $this->fillAliases($country, $result);
 
             if ($country->code === null || $country->code === '') {
                 // код неизвестен — оставляем как есть, администратор поправит
@@ -151,6 +155,11 @@ class AddressImporter extends Component
 
         $created[] = 'country:' . $country->id;
 
+        // у новой записи name_en тоже сразу заполняем — иначе
+        // колонка остаётся пустой до ручной правки в админке
+        $this->fillEnglishName($country, $result);
+        $this->fillAliases($country, $result);
+
         return $country;
     }
 
@@ -174,6 +183,8 @@ class AddressImporter extends Component
 
         if ($region !== null) {
             $this->fillCoordinates($region, $result);
+            $this->fillEnglishName($region, $result);
+            $this->fillAliases($region, $result);
 
             return $region;
         }
@@ -194,6 +205,11 @@ class AddressImporter extends Component
         }
 
         $created[] = 'region:' . $region->id;
+
+        // у новой записи name_en тоже сразу заполняем — иначе
+        // колонка остаётся пустой до ручной правки в админке
+        $this->fillEnglishName($region, $result);
+        $this->fillAliases($region, $result);
 
         return $region;
     }
@@ -216,6 +232,8 @@ class AddressImporter extends Component
 
         if ($city !== null) {
             $this->fillCoordinates($city, $result);
+            $this->fillEnglishName($city, $result);
+            $this->fillAliases($city, $result);
 
             return $city;
         }
@@ -244,6 +262,11 @@ class AddressImporter extends Component
         }
 
         $created[] = 'city:' . $city->id;
+
+        // у новой записи name_en тоже сразу заполняем — иначе
+        // колонка остаётся пустой до ручной правки в админке
+        $this->fillEnglishName($city, $result);
+        $this->fillAliases($city, $result);
 
         return $city;
     }
@@ -282,6 +305,8 @@ class AddressImporter extends Component
 
         $created[] = 'street:' . $street->id;
 
+        $this->fillAliases($street, $result);
+
         return $street;
     }
 
@@ -305,6 +330,8 @@ class AddressImporter extends Component
 
         if ($house !== null) {
             $this->fillCoordinates($house, $result);
+            $this->fillEnglishName($house, $result);
+            $this->fillAliases($house, $result);
 
             return $house;
         }
@@ -389,6 +416,108 @@ class AddressImporter extends Component
     }
 
     /**
+     * Подставить `name_en` из переводов OSM, если колонка пустая.
+     *
+     * В старом модуле `name_en` заполнялся при импорте из
+     * `translations['en']` (и через `Inflector::transliterate()`, если
+     * перевода не было). Без этого латинский поиск работал только через
+     * транслитерацию на лету, а колонка оставалась пустой, и админка
+     * показывала «Name (English)» без значения у всех записей.
+     *
+     * Ручное значение не перезаписывается: администратор мог поправить
+     * название, и импорт не должен затирать правку.
+     *
+     * @param \yii\db\ActiveRecord $model
+     * @param GeocodeResult         $result
+     *
+     * @return void
+     */
+    protected function fillEnglishName($model, GeocodeResult $result)
+    {
+        if (!in_array('name_en', $model->attributes(), true)) {
+            return;
+        }
+
+        if (trim((string) $model->getAttribute('name_en')) !== '') {
+            return;
+        }
+
+        $english = $result->translations['en'] ?? null;
+
+        if ($english === null || $english === '') {
+            return;
+        }
+
+        // `namedetails` относится к объекту, который нашёл геокодер (чаще
+        // всего это улица или город), а метод зовут для всех уровней сразу.
+        // «Almaty» — перевод города Алматы, а не страны Казахстан: берём
+        // перевод только когда он совпадает с названием самого объекта.
+        $source = $result->translations['source'] ?? null;
+        $name = (string) $model->getAttribute('name');
+
+        if ($source !== null && $source !== '' && $name !== '' && $source !== $name) {
+            return;
+        }
+
+        $model->setAttribute('name_en', $english);
+        $model->save(false);
+    }
+
+    /**
+     * Записать синонимы названия из OSM.
+     *
+     * Берутся только те, что относятся к этому уровню: `namedetails`
+     * описывает один объект (обычно город или улицу), а метод зовут для
+     * страны, региона, города и улицы сразу. Как и с `name_en`,
+     * сверяемся с исходным названием: «Almaty» — перевод города Алматы,
+     * а не страны Казахстан.
+     *
+     * Что попадает в синонимы:
+     *
+     *   alt_name        «Мск», «Питер»           (языка нет)
+     *   old_name        «Ленинград», «Алма-Ата»  (языка нет)
+     *   official_name   «город федерального значения …»
+     *   int_name        «Alma-Ata»
+     *   name:en         «Almaty»                 (язык en)
+     *   name:xx         прочие языки
+     *
+     * Основное название в синонимы не попадает: его и так находит
+     * обычный `LIKE` по `name`.
+     *
+     * @param GeoModel      $model
+     * @param GeocodeResult $result
+     *
+     * @return int сколько синонимов добавлено
+     */
+    protected function fillAliases($model, GeocodeResult $result)
+    {
+        if ($result->aliases === []) {
+            return 0;
+        }
+
+        $name = trim((string) $model->getAttribute('name'));
+
+        // синонимы относятся к объекту, чьё название совпадает с тем,
+        // что вернул геокодер
+        $source = $result->translations['source']
+            ?? $result->city
+            ?? $result->region
+            ?? $result->country;
+
+        if ($name !== '' && $source !== null && $source !== '' && $source !== $name) {
+            return 0;
+        }
+
+        $entity = $model::aliasEntity();
+
+        if ($entity === null || $model->id === null) {
+            return 0;
+        }
+
+        return Alias::sync($entity, (int) $model->id, $result->aliases, null, Alias::SOURCE_OSM);
+    }
+
+    /**
      * Дописать координаты, если их не было.
      *
      * Существующие координаты не перезаписываются: администратор мог
@@ -396,6 +525,8 @@ class AddressImporter extends Component
      *
      * @param GeoModel      $model
      * @param GeocodeResult $result
+     *
+     * @return void
      */
     protected function fillCoordinates($model, GeocodeResult $result)
     {
