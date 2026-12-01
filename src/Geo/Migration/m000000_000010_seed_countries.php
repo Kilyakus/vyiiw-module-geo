@@ -196,12 +196,17 @@ class m000000_000010_seed_countries extends Migration
     /**
      * id стран по коду.
      *
+     * Тип `?array` обязателен: `array $codes = null` — неявно nullable
+     * параметр, а с PHP 8.4 это deprecated-предупреждение, которое Yii
+     * превращает в ErrorException. Миграция падала на нём, уже создав
+     * девять таблиц: база оставалась в промежуточном состоянии.
+     *
      * @param string        $table
      * @param string[]|null $codes без списка — все страны
      *
      * @return array<string, int>
      */
-    protected function idsByCode($table, array $codes = null)
+    protected function idsByCode($table, ?array $codes = null)
     {
         $rows = (new \yii\db\Query())
             ->select(['id', 'code'])
