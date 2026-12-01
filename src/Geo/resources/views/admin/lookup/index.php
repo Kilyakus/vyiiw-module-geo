@@ -48,8 +48,8 @@ $csrf = Yii::$app->request->getCsrfToken();
 
 <div class="row g-3">
 
-    <?php /* поля слева, карта справа — как в макете администратора */ ?>
-    <div class="col-12">
+    <?php /* левая колонка: адрес, поля, карта, импорт — всё подряд */ ?>
+    <div class="col-12 col-xl-8">
         <?= GeoAddressInput::widget([
             'namePrefix' => 'geo-lookup',
             'attribute' => null,
@@ -108,41 +108,44 @@ $csrf = Yii::$app->request->getCsrfToken();
                 <div id="lookup-file-result" class="mt-2 small"></div>
             </div>
         </div>
-        <div class="card mt-3">
-            <div class="card-header">
-                <h5 class="card-title m-0"><?= Yii::t('geo', 'What is here') ?></h5>
-            </div>
-            <div class="card-body">
-
-                <div class="input-group input-group-sm mb-3">
-                    <?= Html::textInput('lookup-lat', $position !== null ? $position[0] : '', [
-                        'id' => 'lookup-lat',
-                        'class' => 'form-control',
-                        'placeholder' => '56.8389',
-                        'aria-label' => Yii::t('geo', 'Latitude'),
-                    ]) ?>
-                    <?= Html::textInput('lookup-lng', $position !== null ? $position[1] : '', [
-                        'id' => 'lookup-lng',
-                        'class' => 'form-control',
-                        'placeholder' => '60.6057',
-                        'aria-label' => Yii::t('geo', 'Longitude'),
-                    ]) ?>
-                    <?= Html::button(Yii::t('geo', 'Find city'), [
-                        'type' => 'button',
-                        'class' => 'btn btn-outline-secondary',
-                        'id' => 'lookup-coords',
-                    ]) ?>
-                </div>
-
-                <div id="lookup-cities" class="small">
-                    <p class="text-body-secondary mb-0">
-                        <?= Yii::t('geo', 'Click anywhere on the map or enter coordinates — the module will report the nearest city.') ?>
-                    </p>
-                </div>
-            </div>
-        </div>
     </div>
 
+    <?php /* правая колонка: «What is here» */ ?>
+    <div class="col-12 col-xl-4">
+        <div class="card h-100">
+    <div class="card-header">
+        <h5 class="card-title m-0"><?= Yii::t('geo', 'What is here') ?></h5>
+    </div>
+    <div class="card-body">
+
+        <div class="input-group input-group-sm mb-3">
+            <?= Html::textInput('lookup-lat', $position !== null ? $position[0] : '', [
+                'id' => 'lookup-lat',
+                'class' => 'form-control',
+                'placeholder' => '56.8389',
+                'aria-label' => Yii::t('geo', 'Latitude'),
+            ]) ?>
+            <?= Html::textInput('lookup-lng', $position !== null ? $position[1] : '', [
+                'id' => 'lookup-lng',
+                'class' => 'form-control',
+                'placeholder' => '60.6057',
+                'aria-label' => Yii::t('geo', 'Longitude'),
+            ]) ?>
+            <?= Html::button(Yii::t('geo', 'Find city'), [
+                'type' => 'button',
+                'class' => 'btn btn-outline-secondary',
+                'id' => 'lookup-coords',
+            ]) ?>
+        </div>
+
+        <div id="lookup-cities" class="small">
+            <p class="text-body-secondary mb-0">
+                <?= Yii::t('geo', 'Click anywhere on the map or enter coordinates — the module will report the nearest city.') ?>
+            </p>
+        </div>
+    </div>
+</div>
+    </div>
 
 </div>
 

@@ -48,10 +48,14 @@ $hasMap = $showMap && isset($config['map']) && $config['map'] !== false;
 // колонке админки и вторая колонка налезала бы на селекты).
 $sideBySide = $hasMap && ($mapLayout ?? 'side') === 'side';
 
-$mapHeight = (int) ($config['map']['height'] ?? 300);
+// минимум для карты: поля слева занимают около 400 px, слот сверху —
+// ещё ~150. Меньше 260 карта становится нечитаемой.
+$mapHeight = max(260, (int) ($config['map']['height'] ?? 300));
 
 // В режиме side высота карты задаётся растяжкой колонки (см. ниже),
 // здесь — только запасная минимальная высота.
+// в side карта тянется flex-grow, а это нижняя граница: со слотом
+// сверху («What is here») карта не должна схлопнуться в полоску
 $mapStyle = $sideBySide ? 'min-height:' . $mapHeight . 'px' : 'height:' . $mapHeight . 'px';
 ?>
 <div class="geo-address" data-geo-address-input
@@ -161,9 +165,12 @@ $mapStyle = $sideBySide ? 'min-height:' . $mapHeight . 'px' : 'height:' . $mapHe
             <!-- position-relative обёртки + position-absolute карты: так она
                  занимает ровно высоту левой колонки, без вычислений в JS.
                  В макете карта заканчивается на уровне полей. -->
-            <div class="<?= $sideBySide ? 'col-12 col-lg-8 position-relative' : 'col-12' ?>">
+            <div class="<?= $sideBySide ? 'col-12 col-lg-8 d-flex flex-column' : 'col-12' ?>">
                 <?php if ($sideBySide): ?>
-                    <div class="geo-map border rounded position-absolute top-0 start-0 end-0 bottom-0"
+                    <!-- карта занимает всю высоту колонки: её низ совпадает
+                         с низом полей слева, flex-basis:0 не даёт контенту
+                         карты распирать блок -->
+                    <div class="geo-map border rounded flex-grow-1" style="flex-basis:0"
                          data-role="map"></div>
                 <?php else: ?>
                     <div class="geo-map border rounded" data-role="map" style="<?= Html::encode($mapStyle) ?>"></div>

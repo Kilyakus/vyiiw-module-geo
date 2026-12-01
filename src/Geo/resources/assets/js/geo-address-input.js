@@ -669,6 +669,11 @@
 
         this.lockSync = true;
 
+        // Начинаем с пустых полей: всё, что стоит в каскаде сейчас,
+        // относится к прошлому выбору. Раньше здесь оставались пункты
+        // '__osm' от предыдущей подсказки, и дом «залипал».
+        this.resetFields(false);
+
         // Из подсказки берём всё, что она знает: страну и регион
         // (ancestors), сам выбранный уровень и — если ответ пришёл
         // из deep-поиска — улицу с домом.
@@ -690,9 +695,7 @@
 
         // Что пришло из OSM, а не из справочника, — запоминаем отдельно:
         // таких значений нет среди option, и select их не покажет, пока
-        // мы не добавим их сами.
-        this.editing = {};
-
+        // мы не добавим их сами. (editing уже обнулён в resetFields.)
         Object.keys(places).forEach(function (name) {
             if (places[name].id === null || places[name].id === undefined) {
                 self.editing[name] = places[name];
@@ -985,6 +988,53 @@
         return option.text.replace(/\s*\([^()]*\)\s*$/, '');
     };
 
+    /**
+     * Обнулить поля каскада перед заполнением.
+     *
+     * Зачем: при выборе подсказки в селектах оставались пункты от
+     * прошлого выбора — в том числе добавленный вручную пункт '__osm'
+     * с текстом «157». putPlace() видел, что значение '__osm' уже есть,
+     * не обновлял подпись, и в поле продолжало висеть старое значение,
+     * хотя выбран был дом 25. Проще каждый раз начинать с чистого
+     * списка, чем отслеживать, что там осталось.
+     *
+     * @param {boolean} keepOptions false — пересоздать и сами списки
+     */
+    GeoAddressInput.prototype.resetFields = function (keepOptions) {
+        var self = this;
+
+        this.selected = {};
+        this.editing = {};
+
+        this.levels.forEach(function (name) {
+            var field = self.fields[name];
+            if (!field || !field.input) return;
+
+            if (field.input.tagName === 'SELECT') {
+                if (!keepOptions) {
+                    // Оставляем только пустой пункт: всё, что было в списке,
+                    // относилось к прошлому адресу.
+                    field.input.innerHTML = '';
+
+                    var empty = document.createElement('option');
+                    empty.value = '';
+                    empty.textContent = '—';
+                    field.input.appendChild(empty);
+                }
+
+                field.input.value = '';
+            } else {
+                field.input.value = '';
+            }
+
+            if (field.list) {
+                field.list.textContent = '';
+            }
+        });
+
+        this.updateEnabled();
+    };
+
     GeoAddressInput.prototype.setValue = function (level, id, text) {
         var field = this.fields[level];
         if (!field) return;
@@ -1071,6 +1121,26 @@
 
         if (current) {
             select.value = String(current);
+
+            // Значения могло не оказаться в новом списке (выше сменился
+            // родитель) — тогда браузер оставит пустой пункт, но в
+            // selected остался бы старый id, и следующий loadOptions
+            // снова подставил бы его. Чистим состояние под реальность.
+            if (select.value !== String(current)) {
+                delete this.selected[level];
+
+                if (this.fields[level].list) {
+                    this.fields[level].list.textContent = '';
+                }
+            }
+        } else {
+            select.value = '';
+        }
+
+        // Пункт '__osm' относится к прежнему адресу: список перерисован
+        // с нуля, и если значение не вернулось, editing больше не нужен.
+        if (this.editing[level] && select.value !== '__osm') {
+            delete this.editing[level];
         }
 
         this.updateEnabled();
@@ -1397,26 +1467,39 @@
 
         this.lockSync = true;
 
+        // Тот же принцип, что и при выборе подсказки: сначала обнуляем
+        // каскад, потом расставляем то, что пришло из ответа. Иначе при
+        // повторном клике по карте в списках оставались пункты от
+        // предыдущей точки.
+        this.resetFields(false);
+
         // Что пришло из ответа. Запись с id уже есть в справочнике —
         // её надо выбрать среди option. Запись без id пришла из OSM —
         // такой в списке нет, её придётся добавить самим.
-        this.editing = {};
-
         levels.forEach(function (level) {
             if (data[level]) {
                 self.editing[level] = data[level];
             }
         });
 
-        // loadOptions перерисовывает селект с нуля: выбранное значение
-        // нужно вернуть после каждой перерисовки, иначе браузер поставит
-        // первый пункт и адрес «потеряется».
-        var restore = function (level) {
-            var place = self.editing[level];
+        // place передаём явно: список перерисовывается до восстановления
+        // значения, и renderOptions() успевает удалить editing[level] —
+        // чтение из this.editing здесь возвращало undefined, и уровень
+        // оставался пустым.
+        // снимок ответа: renderOptions() при перерисовке чистит editing,
+        // а значения нам нужны до конца прохода
+        var snapshot = {};
 
+        levels.forEach(function (name) {
+            if (self.editing[name]) {
+                snapshot[name] = self.editing[name];
+            }
+        });
+
+        var restore = function (level, place) {
             if (!place) return;
 
-            if (place.id) {
+            if (self.realId(place.id)) {
                 self.setValue(level, place.id, self.labelOfPlace(place));
             } else {
                 self.putPlace(level, place);
@@ -1424,7 +1507,9 @@
         };
 
         var finish = function () {
-            levels.forEach(restore);
+            levels.forEach(function (name) {
+                restore(name, snapshot[name]);
+            });
 
             self.updateEnabled();
             self.refreshLabels();
@@ -1433,63 +1518,48 @@
             self.notify();
         };
 
-        // Списки грузим сверху вниз: у каждого следующего уровня контекст
-        // зависит от выбранного выше. Города может не быть вовсе — тогда
-        // улицы и дома взять из базы неоткуда, и они придут из OSM.
-        var country = this.editing.country;
-        var region = this.editing.region;
-        var city = this.editing.city;
+        /*
+         * Списки грузим строго сверху вниз, как в fillCascade: у каждого
+         * следующего уровня контекст — id выбранного выше. Раньше страна
+         * и регион грузились параллельно, и регион запрашивался с пустым
+         * country; после очистки полей (resetFields) это давало «—» в
+         * стране и пропавшую улицу.
+         */
+        var context = {};
 
-        var next = function (level) {
-            if (level === 'city') {
-                if (city && city.id) {
-                    self.loadOptions('street', { city: city.id }, function () {
-                        finish();
-                    });
-                } else {
-                    self.loadOptions('street', {}, function () {
-                        finish();
-                    });
-                }
+        var run = function (i) {
+            if (i >= levels.length) {
+                finish();
                 return;
             }
 
-            finish();
+            var name = levels[i];
+            var place = self.editing[name];
+
+            var params = {};
+
+            if (name === 'region' && self.realId(context.country)) {
+                params.country = context.country;
+            } else if (name === 'city') {
+                if (self.realId(context.region)) params.region = context.region;
+                else if (self.realId(context.country)) params.country = context.country;
+            } else if (name === 'street' && self.realId(context.city)) {
+                params.city = context.city;
+            } else if (name === 'house' && self.realId(context.street)) {
+                params.street = context.street;
+            }
+
+            self.loadOptions(name, params, function () {
+                // значение ставим сразу после перерисовки списка:
+                // loadOptions() затирает выбор, если ставить раньше
+                restore(name, place);
+                context[name] = self.selected[name];
+
+                run(i + 1);
+            });
         };
 
-        this.loadOptions('country', {}, function () {
-            restore('country');
-
-            if (region && region.id) {
-                self.loadOptions('region', { country: self.selected.country || '' }, function () {
-                    restore('region');
-
-                    if (city && city.id) {
-                        self.loadOptions('city', { region: self.selected.region || '' }, function () {
-                            restore('city');
-                            next('city');
-                        });
-                    } else {
-                        next('city');
-                    }
-                });
-
-                return;
-            }
-
-            if (city && city.id) {
-                self.loadOptions('region', { country: self.selected.country || '' }, function () {
-                    self.loadOptions('city', { country: self.selected.country || '' }, function () {
-                        restore('city');
-                        next('city');
-                    });
-                });
-
-                return;
-            }
-
-            next('city');
-        });
+        run(0);
     };
 
     /**
@@ -1516,16 +1586,35 @@
         // Запись из OSM в справочнике ещё не заведена: значения нет среди
         // option, и браузер молча сбросил бы выбор. Добавляем его сами —
         // значение '__osm' дальше в id из базы не попадёт.
-        var exists = false;
+        var existing = null;
 
         for (var i = 0; i < select.options.length; i++) {
             if (select.options[i].value === value) {
-                exists = true;
+                existing = select.options[i];
                 break;
             }
         }
 
-        if (!exists) {
+        if (existing) {
+            // Пункт уже есть, но подпись могла остаться от прошлого
+            // адреса: при повторном выборе в '__osm' лежал старый номер
+            // дома, и поле выглядело «залипшим». Текст и координаты
+            // обновляем всегда.
+            existing.textContent = text;
+            existing.setAttribute('data-label', text);
+            existing.setAttribute('data-source', place.source || 'osm');
+
+            if (place.latitude !== null && place.latitude !== undefined) {
+                existing.setAttribute('data-lat', place.latitude);
+            } else {
+                existing.removeAttribute('data-lat');
+            }
+            if (place.longitude !== null && place.longitude !== undefined) {
+                existing.setAttribute('data-lng', place.longitude);
+            } else {
+                existing.removeAttribute('data-lng');
+            }
+        } else {
             var option = document.createElement('option');
             option.value = value;
             option.textContent = text;
