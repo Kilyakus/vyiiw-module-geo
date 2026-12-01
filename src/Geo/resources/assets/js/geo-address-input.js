@@ -665,77 +665,203 @@
     };
 
     GeoAddressInput.prototype.choose = function (level, item) {
+        var self = this;
+
         this.lockSync = true;
 
-        // Запись из OpenStreetMap: id нет, каскад заполнять нечем.
-        // Ставим точку, показываем адрес в строке поиска и уходим —
-        // иначе setValue() упал бы на пустом id.
-        if (item.source === 'osm' || item.id === null || item.id === undefined) {
-            if (item.latitude !== null && item.latitude !== undefined) {
-                this.setPosition(item.latitude, item.longitude);
-                if (this.map) {
-                    this.map.setCenter(item.latitude, item.longitude, 15);
+        // Из подсказки берём всё, что она знает: страну и регион
+        // (ancestors), сам выбранный уровень и — если ответ пришёл
+        // из deep-поиска — улицу с домом.
+        var places = {};
+
+        (item.ancestors || []).forEach(function (ancestor) {
+            places[ancestor.level] = {id: ancestor.id, text: ancestor.text};
+        });
+
+        if (item.id !== null && item.id !== undefined) {
+            places[level] = {id: item.id, text: item.label || item.text};
+        }
+
+        (item.parts || []).forEach(function (part) {
+            if (part && part.level) {
+                places[part.level] = part;
+            }
+        });
+
+        // Что пришло из OSM, а не из справочника, — запоминаем отдельно:
+        // таких значений нет среди option, и select их не покажет, пока
+        // мы не добавим их сами.
+        this.editing = {};
+
+        Object.keys(places).forEach(function (name) {
+            if (places[name].id === null || places[name].id === undefined) {
+                self.editing[name] = places[name];
+            }
+        });
+
+        // Ниже выбранного уровня прежние значения неверны — но только
+        // если их не принесла сама подсказка. Здесь и был баг: выбираешь
+        // дом из результата поиска, приходит полная цепочка, а этот
+        // блок срезал улицу и дом, потому что они «ниже уровня» (у
+        // поиска уровень определялся как city). В поле оставалось «—»,
+        // хотя адрес в строке был верный.
+        var index = this.levels.indexOf(level);
+
+        if (index !== -1) {
+            for (var i = index + 1; i < this.levels.length; i++) {
+                var child = this.levels[i];
+
+                if (!places[child]) {
+                    delete this.editing[child];
+                }
+            }
+        }
+
+        this.lockSync = false;
+
+        // Заполняем каскад по порядку: сначала списки, потом значения.
+        // Раньше здесь параллельно уходили loadOptions() на несколько
+        // уровней — они перерисовывали селект уже после setValue и
+        // стирали выбор: адрес оставался в строке, а в поле стоял «—».
+        this.fillCascade(places, level, function () {
+            var point = item.latitude !== null && item.latitude !== undefined
+                ? [item.latitude, item.longitude]
+                : self.pointOfSelected(level);
+
+            if (point) {
+                self.setPosition(point[0], point[1]);
+
+                if (self.map) {
+                    self.map.setCenter(point[0], point[1], self.zoomFor(level));
                 }
             }
 
-            this.quickInput.value = item.text;
-            this.lockSync = false;
-            this.refreshLabels();
-            this.notify();
+            self.quickInput.value = self.composeLabel();
+            self.refreshLabels();
+            self.notify();
+        });
+    };
 
-            return;
+    /**
+     * Заполнить каскад значениями по порядку уровней.
+     *
+     * Для каждого уровня сначала загружается список (с контекстом
+     * родителя), затем ставится значение. Значения бывают двух видов:
+     * из справочника (есть id) и из OSM (id нет) — вторые добавляются
+     * в селект отдельным пунктом.
+     *
+     * @param {object}   places {level: {id, text, latitude, longitude}}
+     * @param {string}   level  выбранный уровень — по нему грузятся дети
+     * @param {Function} done
+     */
+    GeoAddressInput.prototype.fillCascade = function (places, level, done) {
+        var self = this;
+
+        // Порядок строгий: каждый уровень грузит свой список уже с
+        // известным родителем. Значение ставим сразу после загрузки —
+        // loadOptions() перерисовывает select и иначе сбросит выбор.
+        // Идём по всем уровням, которые есть в places. Обрезать по
+        // выбранному уровню нельзя: подсказка из поиска приносит всю
+        // цепочку (страна…дом), а её уровень может быть определён как
+        // city — и улица с домом снова терялись.
+        var chain = this.levels.filter(function (name) {
+            return !!places[name];
+        });
+
+        if (chain.length === 0) {
+            chain = this.levels.slice();
         }
 
-        // Страна и регион приходят вместе с городом: иначе после выбора
-        // подсказки каскад оставался бы с пустыми верхними уровнями,
-        // и форма сохранила бы город без страны.
-        if (item.ancestors && item.ancestors.length) {
-            item.ancestors.forEach(function (ancestor) {
-                this.setValue(ancestor.level, ancestor.id, ancestor.text);
-            }, this);
-        }
+        var context = {};
 
-        this.setValue(level, item.id, item.text);
+        var run = function (i) {
+            if (i >= chain.length) {
+                self.updateEnabled();
+                done();
+                return;
+            }
 
-        // выбор уровня сбрасывает всё, что ниже него
-        var index = this.levels.indexOf(level);
-        for (var i = index + 1; i < this.levels.length; i++) {
-            this.setValue(this.levels[i], '', '');
+            var name = chain[i];
+            var place = places[name];
 
-            if (this.editing) {
-                delete this.editing[this.levels[i]];
+            // Ничего не пришло на этот уровень: список оставляем как есть,
+            // чтобы в нём были варианты, и идём дальше.
+            if (!place) {
+                context[name] = self.realId(self.selected[name]) ? self.selected[name] : '';
+                run(i + 1);
+
+                return;
+            }
+
+            var params = {};
+
+            if (name === 'region' && self.realId(context.country)) {
+                params.country = context.country;
+            } else if (name === 'city') {
+                if (self.realId(context.region)) params.region = context.region;
+                else if (self.realId(context.country)) params.country = context.country;
+            } else if (name === 'street' && self.realId(context.city)) {
+                params.city = context.city;
+            } else if (name === 'house' && self.realId(context.street)) {
+                params.street = context.street;
+            }
+
+            var apply = function () {
+                if (self.realId(place.id)) {
+                    self.setValue(name, place.id, self.labelOfPlace(place));
+                    context[name] = place.id;
+                } else {
+                    // запись есть только в OSM: в списке её нет, добавляем
+                    self.putPlace(name, place);
+                    context[name] = '';
+                }
+
+                run(i + 1);
+            };
+
+            // Без родителя запрос бессмыслен — но список всё равно нужен,
+            // если родитель сам из OSM (улица без заведённого города).
+            self.loadOptions(name, params, apply);
+        };
+
+        run(0);
+    };
+
+    /**
+     * Координаты выбранного в каскаде места.
+     *
+     * @param {string} level
+     *
+     * @return {array|null}
+     */
+    /**
+     * Настоящий id из справочника, а не временное значение OSM.
+     *
+     * @param {*} value
+     *
+     * @return {boolean}
+     */
+    GeoAddressInput.prototype.realId = function (value) {
+        return value !== undefined && value !== null && value !== '' && value !== '__osm' && !isNaN(Number(value));
+    };
+
+    GeoAddressInput.prototype.pointOfSelected = function (level) {
+        var field = this.fields[level];
+
+        if (field && field.input && field.input.tagName === 'SELECT') {
+            var option = field.input.options[field.input.selectedIndex];
+
+            if (option) {
+                var lat = option.getAttribute('data-lat');
+                var lng = option.getAttribute('data-lng');
+
+                if (lat !== null && lng !== null && lat !== '' && lng !== '') {
+                    return [parseFloat(lat), parseFloat(lng)];
+                }
             }
         }
 
-        if (level === 'country') {
-            this.loadOptions('region', { country: item.id });
-            this.loadOptions('city', { country: item.id });
-        } else if (level === 'region') {
-            this.loadOptions('region', { country: this.selected.country || '' });
-            this.loadOptions('city', { region: item.id, country: this.selected.country || '' });
-        } else if (level === 'city') {
-            this.loadOptions('country', {});
-            this.loadOptions('region', { country: this.selected.country || '' });
-            this.loadOptions('street', { city: item.id });
-        } else if (level === 'street') {
-            this.loadOptions('city', { region: this.selected.region || '', country: this.selected.country || '' });
-            this.loadOptions('house', { street: item.id });
-        }
-
-        // Координаты выбранного места пишем через setPosition, а не дёргаем
-        // карту напрямую: иначе маркер вставал, а <input name="...latitude">
-        // оставался пустым, и форма сохранялась без точки на карте.
-        if (item.latitude !== null && item.latitude !== undefined) {
-            this.setPosition(item.latitude, item.longitude);
-            if (this.map) {
-                this.map.setCenter(item.latitude, item.longitude, level === 'house' ? 17 : (level === 'street' ? 15 : 11));
-            }
-        }
-
-        this.quickInput.value = this.composeLabel();
-        this.lockSync = false;
-        this.refreshLabels();
-        this.notify();
+        return null;
     };
 
     /**

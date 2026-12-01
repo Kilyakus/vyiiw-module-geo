@@ -98,6 +98,19 @@ class NominatimGeocoder extends Component implements GeocoderInterface
             $params['countrycodes'] = strtolower((string) $options['country']);
         }
 
+        // Уровень нужен, когда ищем координаты самого объекта: страну —
+        // среди стран, город — среди городов. Без этого «Россия» может
+        // найтись как населённый пункт, и в справочник попадёт не то.
+        $featureType = [
+            'country' => 'country',
+            'region' => 'state',
+            'city' => 'city',
+        ];
+
+        if (!empty($options['level']) && isset($featureType[$options['level']])) {
+            $params['featureType'] = $featureType[$options['level']];
+        }
+
         $rows = $this->request('/search', $params);
 
         if (!is_array($rows)) {

@@ -48,26 +48,30 @@ $csrf = Yii::$app->request->getCsrfToken();
 
 <div class="row g-3">
 
-    <div class="col-lg-8">
+    <?php /* поля слева, карта справа — как в макете администратора */ ?>
+    <div class="col-12">
         <?= GeoAddressInput::widget([
             'namePrefix' => 'geo-lookup',
             'attribute' => null,
             'showMap' => true,
-            // внутри узкой колонки карта идёт над полями
-            'mapLayout' => 'stacked',
+            // карта второй колонкой справа, как в макете
+            'mapLayout' => 'side',
+            'map' => [
+                'zoom' => 15,
+                // в режиме side карта тянется по высоте полей, это
+                // минимальная высота — как блок полей в макете
+                'height' => 420,
+                'center' => $position !== null ? $position : [56.8389, 60.6057],
+            ],
             // карта открывается там, где её оставили (как _gmP/_gmZ в старом виджете)
             'rememberMapView' => true,
             'values' => $position !== null
                 ? ['latitude' => $position[0], 'longitude' => $position[1]]
                 : [],
-            'map' => [
-                'zoom' => 11,
-                'height' => 360,
-                'center' => $position !== null ? $position : [56.8389, 60.6057],
-            ],
             'levels' => ['country', 'region', 'city', 'street', 'house'],
         ]) ?>
 
+        <?php /* кнопка сразу под виджетом: в макете она прижата к полям слева */ ?>
         <div class="mt-3">
             <?= Html::button(Yii::t('geo', 'Save this address'), [
                 'type' => 'button',
@@ -104,10 +108,7 @@ $csrf = Yii::$app->request->getCsrfToken();
                 <div id="lookup-file-result" class="mt-2 small"></div>
             </div>
         </div>
-    </div>
-
-    <div class="col-lg-4">
-        <div class="card h-100">
+        <div class="card mt-3">
             <div class="card-header">
                 <h5 class="card-title m-0"><?= Yii::t('geo', 'What is here') ?></h5>
             </div>
@@ -141,6 +142,7 @@ $csrf = Yii::$app->request->getCsrfToken();
             </div>
         </div>
     </div>
+
 
 </div>
 
@@ -232,15 +234,41 @@ $js = <<<JS
             return;
         }
 
+        /*
+         * Координаты в блок «What is here» берём из состояния виджета:
+         * клик по карте и выбор подсказки меняют позицию по-разному,
+         * а событие geo:change накрывает оба случая. Раньше поля
+         * обновлялись только при клике — после выбора подсказки там
+         * оставались старые числа.
+         */
+        function sync(lat, lng) {
+            if (typeof lat !== 'number' || typeof lng !== 'number') return;
+            if (isNaN(lat) || isNaN(lng)) return;
+
+            document.getElementById('lookup-lat').value = lat.toFixed(7);
+            document.getElementById('lookup-lng').value = lng.toFixed(7);
+        }
+
+        v.element.addEventListener('geo:change', function () {
+            var raw = v.element.getAttribute('data-position') || '';
+            var bits = raw.split(',');
+            var lat = parseFloat(bits[0]);
+            var lng = parseFloat(bits[1]);
+
+            if (!isNaN(lat) && !isNaN(lng)) {
+                sync(lat, lng);
+                findCity(lat, lng);
+            } else {
+                document.getElementById('lookup-lat').value = '';
+                document.getElementById('lookup-lng').value = '';
+            }
+        });
+
         var original = v.map.options.onPick;
 
         v.map.options.onPick = function (lat, lng) {
             if (typeof original === 'function') original(lat, lng);
-
-            document.getElementById('lookup-lat').value = lat.toFixed(7);
-            document.getElementById('lookup-lng').value = lng.toFixed(7);
-
-            findCity(lat, lng);
+            sync(lat, lng);
         };
     }
 

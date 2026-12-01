@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Service;
 
+use vyiiw\geo\Contract\GeocoderInterface;
 use vyiiw\geo\Dto\GeocodeResult;
 use vyiiw\geo\Model\Alias;
 use vyiiw\geo\Model\City;
@@ -134,8 +135,14 @@ class AddressImporter extends Component
         // служебный код, который легко найти в админке
         $country->code = $code !== null ? $code : $this->guessCountryCode($result->country);
         $country->name = $result->country;
-        $country->latitude = $result->latitude;
-        $country->longitude = $result->longitude;
+
+        // Координаты — центр страны, а не точка, где кликнули. Иначе
+        // страна получает координаты случайного дома: по ним потом
+        // двигается карта, и «выбрать Россию» уводит в чужой двор.
+        $point = $this->pointOf($result->country, $result, 'country');
+
+        $country->latitude = $point[0];
+        $country->longitude = $point[1];
         $country->is_active = true;
 
         if (!$this->save($country, 'country «' . $result->country . '»')) {
@@ -175,8 +182,11 @@ class AddressImporter extends Component
         $region->country_id = $country->id;
         $region->name = $result->region;
         $region->type = Region::TYPE_ADMINISTRATIVE;
-        $region->latitude = $result->latitude;
-        $region->longitude = $result->longitude;
+
+        $point = $this->pointOf(trim($result->region . ', ' . (string) $result->country), $result, 'region');
+
+        $region->latitude = $point[0];
+        $region->longitude = $point[1];
         $region->is_active = true;
 
         if (!$this->save($region, 'region «' . $result->region . '»')) {
@@ -215,8 +225,12 @@ class AddressImporter extends Component
         $city->region_id = $region !== null ? $region->id : null;
         $city->name = $result->city;
         $city->type = City::TYPE_CITY;
-        $city->latitude = $result->latitude;
-        $city->longitude = $result->longitude;
+
+        // Центр города, а не дом, рядом с которым стоял курсор.
+        $point = $this->pointOf(trim($result->city . ', ' . (string) $result->region . ', ' . (string) $result->country), $result, 'city');
+
+        $city->latitude = $point[0];
+        $city->longitude = $point[1];
 
         if ($result->postalCode !== null) {
             $city->postal_code = $result->postalCode;
@@ -389,21 +403,100 @@ class AddressImporter extends Component
             return;
         }
 
+        // Улица и дом — это и есть точка клика, для них координаты верны.
+        // Стране, региону и городу так подставлять нельзя: получится, что
+        // Москва стоит в том дворе, где администратор щёлкнул мышью.
+        $level = null;
+
+        if ($model instanceof Country) $level = 'country';
+        elseif ($model instanceof Region) $level = 'region';
+        elseif ($model instanceof City) $level = 'city';
+
+        $query = null;
+
+        if ($level !== null && $model->getAttribute('name')) {
+            $query = (string) $model->getAttribute('name');
+        }
+
+        $point = $query !== null
+            ? $this->pointOf($query, $result, $level)
+            : [$result->latitude, $result->longitude];
+
         $changed = false;
 
         if ($model->getAttribute('latitude') === null || $model->getAttribute('latitude') === '') {
-            $model->setAttribute('latitude', $result->latitude);
+            $model->setAttribute('latitude', $point[0]);
             $changed = true;
         }
 
         if ($model->getAttribute('longitude') === null || $model->getAttribute('longitude') === '') {
-            $model->setAttribute('longitude', $result->longitude);
+            $model->setAttribute('longitude', $point[1]);
             $changed = true;
         }
 
         if ($changed) {
             $model->save(false);
         }
+    }
+
+    /**
+     * Координаты самого объекта, а не точки, где кликнули.
+     *
+     * Спрашиваем геокодер ещё раз, уже по названию: «Россия» или
+     * «Екатеринбург». Если сервис недоступен или ничего не нашёл —
+     * отдаём точку клика, чтобы запись не осталась без координат вовсе.
+     *
+     * @param string        $query
+     * @param GeocodeResult $result
+     *
+     * @return array{0: float|null, 1: float|null}
+     */
+    protected function pointOf($query, GeocodeResult $result, $level = null)
+    {
+        $query = trim((string) $query);
+
+        if ($query === '') {
+            return [$result->latitude, $result->longitude];
+        }
+
+        try {
+            $geocoder = $this->getGeocoder();
+        } catch (\Throwable $e) {
+            return [$result->latitude, $result->longitude];
+        }
+
+        if (!$geocoder->isEnabled()) {
+            return [$result->latitude, $result->longitude];
+        }
+
+        // Просьба указать уровень: без неё «Россия» может найтись как
+        // населённый пункт, и страна получит его координаты.
+        $options = ['limit' => 1];
+
+        if ($level !== null) {
+            $options['level'] = $level;
+        }
+
+        $found = $geocoder->geocode($query, $options);
+
+        if ($found === [] || !$found[0] instanceof GeocodeResult) {
+            return [$result->latitude, $result->longitude];
+        }
+
+        if ($found[0]->latitude === null || $found[0]->longitude === null) {
+            return [$result->latitude, $result->longitude];
+        }
+
+        return [$found[0]->latitude, $found[0]->longitude];
+    }
+
+    /**
+     * @return GeocoderInterface
+     * @throws InvalidConfigException
+     */
+    protected function getGeocoder()
+    {
+        return Yii::createObject(GeocoderInterface::class);
     }
 
     /**

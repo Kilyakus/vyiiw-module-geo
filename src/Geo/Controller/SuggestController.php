@@ -297,6 +297,12 @@ class SuggestController extends Controller
             'autofill' => false,
         ]) as $item) {
             $item['source'] = 'local';
+
+            // ancestors — только страна и регион. Улице и дому нужен ещё
+            // город (иначе их некуда положить), а подсказке нужен весь
+            // путь, чтобы выбор заполнил каскад целиком.
+            $item['parts'] = $this->chainOf($level, (int) $item['id'], $item);
+
             $local[] = $item;
         }
 
@@ -322,6 +328,11 @@ class SuggestController extends Controller
                     'latitude' => $result->latitude,
                     'longitude' => $result->longitude,
                     'source' => 'osm',
+                    // Из чего состоит адрес: по этим частям виджет
+                    // заполняет каскад, когда выбирают подсказку из OSM.
+                    // Раньше он ставил только точку на карте, а селекты
+                    // оставались пустыми.
+                    'parts' => $this->partsOf($result),
                 ];
             }
         }
@@ -387,6 +398,283 @@ class SuggestController extends Controller
         ];
 
         return $this->json($response);
+    }
+
+    /**
+     * Полная цепочка уровней для записи из справочника.
+     *
+     * Виджет заполняет каскад сверху вниз, поэтому для улицы ему нужен
+     * город, для дома — улица. В ответе suggest есть только страна и
+     * регион (ancestors), остальное приходится доставать здесь.
+     *
+     * @param string $level
+     * @param int    $id
+     * @param array  $item уже известная часть: id, text, latitude, longitude
+     *
+     * @return array<int, array{level: string, id: int|null, text: string}>
+     */
+    protected function chainOf($level, $id, array $item)
+    {
+        $chain = [];
+
+        $add = function ($levelName, $model, $text) use (&$chain) {
+            if ($model === null) {
+                return;
+            }
+
+            $chain[] = [
+                'level' => $levelName,
+                'id' => (int) $model->getPrimaryKey(),
+                'text' => (string) $text,
+                'latitude' => isset($model->latitude) && $model->latitude !== null ? (float) $model->latitude : null,
+                'longitude' => isset($model->longitude) && $model->longitude !== null ? (float) $model->longitude : null,
+            ];
+        };
+
+        $model = null;
+
+        $classes = [
+            'country' => Country::class,
+            'region' => Region::class,
+            'city' => City::class,
+            'street' => Street::class,
+            'house' => House::class,
+        ];
+
+        if (isset($classes[$level])) {
+            $model = $classes[$level]::findOne($id);
+        }
+
+        if ($model === null) {
+            return $this->ancestorsOnly($item);
+        }
+
+        // Собираем родителей, начиная с самого объекта.
+        if ($model instanceof House) {
+            $add('house', $model, $this->houseLabel($model));
+
+            $street = $model->street;
+
+            if ($street !== null) {
+                $add('street', $street, $street->getDisplayName());
+
+                if ($street->city !== null) {
+                    $this->prependCity($chain, $street->city);
+                }
+            }
+
+            return $chain;
+        }
+
+        if ($model instanceof Street) {
+            $add('street', $model, $model->getDisplayName());
+
+            if ($model->city !== null) {
+                $this->prependCity($chain, $model->city);
+            }
+
+            return $chain;
+        }
+
+        if ($model instanceof City) {
+            $add('city', $model, $model->getDisplayName());
+
+            if ($model->region !== null) {
+                $add('region', $model->region, $model->region->getDisplayName());
+            }
+            if ($model->country !== null) {
+                $add('country', $model->country, $model->country->getDisplayName());
+            }
+
+            return $chain;
+        }
+
+        if ($model instanceof Region) {
+            $add('region', $model, $model->getDisplayName());
+
+            if ($model->country !== null) {
+                $add('country', $model->country, $model->country->getDisplayName());
+            }
+
+            return $chain;
+        }
+
+        $add('country', $model, $model->getDisplayName());
+
+        return $chain;
+    }
+
+    /**
+     * Добавить город, регион и страну перед уже собранной цепочкой.
+     *
+     * @param array $chain
+     * @param City  $city
+     */
+    protected function prependCity(array &$chain, $city)
+    {
+        $head = [[
+            'level' => 'city',
+            'id' => (int) $city->id,
+            'text' => $city->getDisplayName(),
+            'latitude' => $city->latitude !== null ? (float) $city->latitude : null,
+            'longitude' => $city->longitude !== null ? (float) $city->longitude : null,
+        ]];
+
+        if ($city->region !== null) {
+            $head[] = [
+                'level' => 'region',
+                'id' => (int) $city->region->id,
+                'text' => $city->region->getDisplayName(),
+                'latitude' => $city->region->latitude !== null ? (float) $city->region->latitude : null,
+                'longitude' => $city->region->longitude !== null ? (float) $city->region->longitude : null,
+            ];
+        }
+
+        if ($city->country !== null) {
+            $head[] = [
+                'level' => 'country',
+                'id' => (int) $city->country->id,
+                'text' => $city->country->getDisplayName(),
+                'latitude' => $city->country->latitude !== null ? (float) $city->country->latitude : null,
+                'longitude' => $city->country->longitude !== null ? (float) $city->country->longitude : null,
+            ];
+        }
+
+        $chain = array_merge($head, $chain);
+    }
+
+    /**
+     * То, что уже пришло в ответе suggest (страна и регион).
+     *
+     * @param array $item
+     *
+     * @return array
+     */
+    protected function ancestorsOnly(array $item)
+    {
+        $out = [];
+
+        foreach (($item['ancestors'] ?? []) as $ancestor) {
+            $out[] = [
+                'level' => $ancestor['level'],
+                'id' => $ancestor['id'],
+                'text' => $ancestor['text'],
+                'latitude' => null,
+                'longitude' => null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Части адреса из ответа геокодера — для заполнения каскада.
+     *
+     * Каждая часть ищется в справочнике (тогда есть id) или отдаётся
+     * как есть с `id: null`. Координаты у частей — свои: страна получает
+     * центр страны, а не точку, куда кликнули.
+     *
+     * @param GeocodeResult $result
+     *
+     * @return array<int, array{level: string, id: int|null, text: string}>
+     */
+    protected function partsOf(GeocodeResult $result)
+    {
+        $parts = [];
+        $countryId = null;
+
+        if ($result->country !== null) {
+            $country = null;
+
+            if ($result->countryCode !== null) {
+                $country = Country::find()->active()->whereCode(strtoupper($result->countryCode))->one();
+            }
+
+            if ($country === null) {
+                $country = Country::find()->active()->andWhere(['like', 'name', trim($result->country)])->one();
+            }
+
+            $countryId = $country !== null ? (int) $country->id : null;
+            $parts['country'] = [
+                'id' => $countryId,
+                'text' => $country !== null ? $country->getDisplayName() : $result->country,
+            ];
+        }
+
+        if ($result->region !== null) {
+            $region = null;
+
+            if ($countryId !== null) {
+                $region = Region::find()
+                    ->active()
+                    ->whereCountry($countryId)
+                    ->andWhere(['like', 'name', trim($result->region)])
+                    ->one();
+            }
+
+            $parts['region'] = [
+                'id' => $region !== null ? (int) $region->id : null,
+                'text' => $region !== null ? $region->getDisplayName() : $result->region,
+            ];
+        }
+
+        if ($result->city !== null) {
+            $city = City::find()->active()->andWhere(['like', 'name', trim($result->city)]);
+
+            if ($countryId !== null) {
+                $city->andWhere(['country_id' => $countryId]);
+            }
+
+            $city = $city->one();
+
+            $parts['city'] = [
+                'id' => $city !== null ? (int) $city->id : null,
+                'text' => $city !== null ? $city->getDisplayName() : $result->city,
+            ];
+        }
+
+        if ($result->street !== null) {
+            $parts['street'] = ['id' => null, 'text' => $result->street];
+        }
+
+        if ($result->house !== null) {
+            $parts['house'] = ['id' => null, 'text' => trim((string) $result->house)];
+        }
+
+        $out = [];
+
+        foreach ($parts as $level => $part) {
+            $part['level'] = $level;
+
+            // У части из справочника координаты свои: страна — центр
+            // страны, город — центр города. Только для того, что не
+            // заведено (улица и дом из OSM), верна точка клика.
+            $model = null;
+
+            if ($part['id'] !== null) {
+                $classes = [
+                    'country' => Country::class,
+                    'region' => Region::class,
+                    'city' => City::class,
+                ];
+
+                if (isset($classes[$level])) {
+                    $model = $classes[$level]::findOne($part['id']);
+                }
+            }
+
+            if ($model !== null && $model->latitude !== null) {
+                $part['latitude'] = (float) $model->latitude;
+                $part['longitude'] = (float) $model->longitude;
+            } else {
+                $part['latitude'] = $result->latitude;
+                $part['longitude'] = $result->longitude;
+            }
+
+            $out[] = $part;
+        }
+
+        return $out;
     }
 
     /**
