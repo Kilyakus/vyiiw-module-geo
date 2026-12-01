@@ -98,8 +98,13 @@ class LocalityResolver extends Component
         $limit = (int) ($options['limit'] ?? $this->limit());
         $autofill = array_key_exists('autofill', $options) ? (bool) $options['autofill'] : $this->autofill;
 
-        if ($query === '' && !$this->hasContext($context)) {
-            // пустой запрос — показываем верх списка, чтобы выпадашка не была пустой
+        if ($query === '') {
+            // Пустой ввод — весь список в рамках контекста, без поиска по
+            // подстроке. Раньше ветка включалась только когда контекста не
+            // было вовсе, и пустой q уходил в searchLocal: там
+            // House::whereNumber('') искал номер, равный пустой строке, и
+            // дома улицы не находились никогда. Каскадный селект дома
+            // всегда спрашивает с q=''.
             return $this->suggestAll($level, $context, $limit);
         }
 
@@ -579,9 +584,24 @@ class LocalityResolver extends Component
      */
     protected function formatOne($level, $model)
     {
+        // У дома нет name — getDisplayName() вернул бы пустую строку, и в
+        // селекте появился бы вариант без подписи. Для дома подпись —
+        // номер, а улица уходит в hint: иначе в строке адреса улица и
+        // город повторяются дважды («…, улица Ленина, Екатеринбург,
+        // улица Ленина, 1»).
+        $text = $model->getDisplayName();
+
+        if ($model instanceof House) {
+            $text = trim((string) $model->number);
+
+            if ($model->building !== null && $model->building !== '') {
+                $text .= ', ' . $model->building;
+            }
+        }
+
         $item = [
             'id' => (int) $model->getPrimaryKey(),
-            'text' => $model->getDisplayName(),
+            'text' => $text,
             'hint' => $this->hintFor($level, $model),
             'latitude' => null,
             'longitude' => null,
@@ -690,6 +710,10 @@ class LocalityResolver extends Component
 
         if ($level === 'region' && $model instanceof Region) {
             return $model->country !== null ? $model->country->getDisplayName() : null;
+        }
+
+        if ($level === 'house' && $model instanceof House) {
+            return $model->street !== null ? $model->street->getDisplayName() : null;
         }
 
         return null;

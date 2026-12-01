@@ -730,6 +730,125 @@
         this.notify();
     };
 
+    /**
+     * Подвинуть карту к выбранному уровню.
+     *
+     * Глубина зума зависит от уровня: страна — обзор, город — район,
+     * улица — кварталы, дом — точка.
+     *
+     * @param {string} level
+     */
+    /**
+     * Включить уровни, для которых уже есть контекст.
+     *
+     * Сервер отдаёт street/house как disabled, пока не выбран город/улица.
+     * После выбора в каскаде или клика по карте значение появляется уже в
+     * браузере, а флаг disabled остаётся — селект нельзя выбрать. Раньше
+     * этого не замечали: тесты шли через подсказки, а не через селекты.
+     */
+    GeoAddressInput.prototype.updateEnabled = function () {
+        var self = this;
+
+        var ready = {
+            street: !!this.selected.city,
+            house: !!this.selected.street
+        };
+
+        Object.keys(this.fields).forEach(function (level) {
+            var field = self.fields[level];
+
+            if (!field.input || field.input.tagName !== 'SELECT') return;
+
+            if (level === 'street') {
+                field.input.disabled = !ready.street;
+            } else if (level === 'house') {
+                field.input.disabled = !ready.house;
+            } else {
+                field.input.disabled = false;
+            }
+        });
+    };
+
+    GeoAddressInput.prototype.moveToSelected = function (level) {
+        if (!this.map) return;
+
+        var point = this.coordsOfSelected(level);
+
+        if (!point) return;
+
+        this.setPosition(point.lat, point.lng);
+        this.map.setCenter(point.lat, point.lng, this.zoomFor(level));
+    };
+
+    /**
+     * Координаты выбранного варианта уровня.
+     *
+     * @param {string} level
+     *
+     * @return {object|null} {lat, lng}
+     */
+    GeoAddressInput.prototype.coordsOfSelected = function (level) {
+        var field = this.fields[level];
+
+        if (!field || !field.input || field.input.tagName !== 'SELECT') return null;
+
+        var option = field.input.options[field.input.selectedIndex];
+
+        if (!option) return null;
+
+        var lat = option.getAttribute('data-lat');
+        var lng = option.getAttribute('data-lng');
+
+        if (lat === null || lng === null || lat === '' || lng === '') return null;
+
+        var latNum = parseFloat(lat);
+        var lngNum = parseFloat(lng);
+
+        if (isNaN(latNum) || isNaN(lngNum)) return null;
+
+        return { lat: latNum, lng: lngNum };
+    };
+
+    /**
+     * Зум для уровня.
+     *
+     * @param {string} level
+     *
+     * @return {number}
+     */
+    GeoAddressInput.prototype.zoomFor = function (level) {
+        switch (level) {
+            case 'country': return 4;
+            case 'region': return 7;
+            case 'city': return 11;
+            case 'street': return 15;
+            case 'house': return 17;
+        }
+
+        return 11;
+    };
+
+    /**
+     * Чистая подпись варианта, без подсказки в скобках.
+     *
+     * В селекте видно «Свердловская область (Россия)» — так проще искать
+     * глазами. В строку адреса скобки попадать не должны, поэтому берём
+     * data-label, а у вариантов, отрисованных сервером, отрезаем хвост.
+     *
+     * @param {HTMLOptionElement} option
+     *
+     * @return {string}
+     */
+    GeoAddressInput.prototype.labelOfOption = function (option) {
+        if (!option) return '';
+
+        var label = option.getAttribute('data-label');
+
+        if (label !== null) return label;
+
+        return option.text.replace(/\s*\([^()]*\)\s*$/, '');
+    };
+
     GeoAddressInput.prototype.setValue = function (level, id, text) {
         var field = this.fields[level];
         if (!field) return;
@@ -751,9 +870,11 @@
         if (field.list) {
             field.list.textContent = text || '';
         }
+
+        this.updateEnabled();
     };
 
-    GeoAddressInput.prototype.loadOptions = function (level, context) {
+    GeoAddressInput.prototype.loadOptions = function (level, context, done) {
         var self = this;
         var field = this.fields[level];
         if (!field) return;
@@ -761,15 +882,23 @@
         var params = { q: '', limit: 500 };
         assign(params, context);
 
+        var finish = function (results) {
+            self.renderOptions(level, results);
+
+            if (typeof done === 'function') {
+                done(results);
+            }
+        };
+
         fetch(this.options.suggestUrl + '/' + level + '?' + encode(params), {
             headers: { 'Accept': 'application/json' },
             credentials: 'same-origin'
         }).then(function (response) {
             return response.json();
         }).then(function (data) {
-            self.renderOptions(level, (data && data.results) || []);
+            finish((data && data.results) || []);
         }).catch(function () {
-            self.renderOptions(level, []);
+            finish([]);
         });
     };
 
@@ -791,6 +920,8 @@
             var option = document.createElement('option');
             option.value = item.id;
             option.textContent = item.hint ? item.text + ' (' + item.hint + ')' : item.text;
+            // подпись без подсказки: из неё собирается строка адреса
+            option.setAttribute('data-label', item.text);
 
             if (item.latitude !== null && item.latitude !== undefined) {
                 option.setAttribute('data-lat', item.latitude);
@@ -805,6 +936,8 @@
         if (current) {
             select.value = String(current);
         }
+
+        this.updateEnabled();
     };
 
     /* ---------------------------- каскад ---------------------------- */
@@ -819,7 +952,7 @@
         var text = '';
 
         if (field.input.tagName === 'SELECT' && field.input.selectedIndex >= 0) {
-            text = field.input.options[field.input.selectedIndex].text;
+            text = this.labelOfOption(field.input.options[field.input.selectedIndex]);
         }
 
         this.setValue(level, value, text);
@@ -843,16 +976,11 @@
         this.quickInput.value = this.composeLabel();
         this.refreshLabels();
 
-        if (level === 'city' && value) {
-            var option = field.input.options[field.input.selectedIndex];
-            var lat = option ? option.getAttribute('data-lat') : null;
-            var lng = option ? option.getAttribute('data-lng') : null;
-
-            if (lat && lng && this.map) {
-                this.map.setCenter(parseFloat(lat), parseFloat(lng), 11);
-                this.map.setMarker(parseFloat(lat), parseFloat(lng));
-            }
-        }
+        // Смена любого уровня двигает карту к выбранному.
+        // Координаты берём из data-lat/data-lng самого option — их ставит
+        // виджет при отрисовке и loadOptions() при догрузке. Раньше это
+        // работало только для города и только если в атрибутах были данные.
+        this.moveToSelected(level);
 
         this.notify();
     };
@@ -923,6 +1051,73 @@
         if (this.selected.region) return 'city';
 
         return 'city';
+    };
+
+    /**
+     * Заполнить каскад по городу из ответа /geo/suggest/nearby.
+     *
+     * Ответ даёт город и его id, но не даёт готового списка стран и
+     * регионов — их надо догрузить, иначе select останется со значением,
+     * которого нет среди option, и браузер его сбросит.
+     *
+     * @param {object} city {id, text, country_id, region_id, country, region}
+     */
+    GeoAddressInput.prototype.selectCity = function (city) {
+        var self = this;
+
+        if (!city || !city.id) return;
+
+        this.lockSync = true;
+        this.setValue('city', city.id, city.text);
+
+        var finish = function () {
+            self.lockSync = false;
+            self.quickInput.value = self.composeLabel();
+            self.refreshLabels();
+            self.notify();
+            self.loadOptions('street', { city: city.id });
+        };
+
+        if (!city.country_id) {
+            finish();
+            return;
+        }
+
+        this.loadOptions('country', {}, function () {
+            self.setValue('country', city.country_id, city.country || self.textOfOption('country', city.country_id));
+
+            if (!city.region_id) {
+                finish();
+                return;
+            }
+
+            self.loadOptions('region', { country: city.country_id }, function () {
+                self.setValue('region', city.region_id, city.region || self.textOfOption('region', city.region_id));
+                finish();
+            });
+        });
+    };
+
+    /**
+     * Подпись варианта по его значению.
+     *
+     * @param {string} level
+     * @param {number} id
+     *
+     * @return {string}
+     */
+    GeoAddressInput.prototype.textOfOption = function (level, id) {
+        var field = this.fields[level];
+
+        if (!field || !field.input) return '';
+
+        for (var i = 0; i < field.input.options.length; i++) {
+            if (String(field.input.options[i].value) === String(id)) {
+                return field.input.options[i].text;
+            }
+        }
+
+        return '';
     };
 
     GeoAddressInput.prototype.resolveQuick = function () {
@@ -1071,11 +1266,15 @@
         }).then(function (data) {
             if (!data || !data.result) return;
 
-            // Подсказываем город, но не перебиваем уже выбранный:
-            // пользователь мог поставить точку на границе.
             var status = self.element.querySelector('[data-role="position-hint"]');
             if (status) {
                 status.textContent = data.result.text;
+            }
+
+            // Клик по карте заполняет селекты тем, что нашлось рядом.
+            // Раньше каскад оставался пустым: координаты были, а адреса нет.
+            if (data.result.id) {
+                self.selectCity(data.result);
             }
         }).catch(function () {});
     };

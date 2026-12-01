@@ -203,6 +203,9 @@ class SuggestController extends Controller
                 'text' => $city->getDisplayName(),
                 'country_id' => (int) $city->country_id,
                 'region_id' => $city->region_id !== null ? (int) $city->region_id : null,
+                // подписи: по ним виджет заполняет каскад после клика по карте
+                'country' => $city->country !== null ? $city->country->getDisplayName() : null,
+                'region' => $city->region !== null ? $city->region->getDisplayName() : null,
                 'latitude' => $city->latitude !== null ? (float) $city->latitude : null,
                 'longitude' => $city->longitude !== null ? (float) $city->longitude : null,
             ],

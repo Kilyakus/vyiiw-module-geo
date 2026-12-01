@@ -411,7 +411,12 @@ class GeoAddressInput extends Widget
                     $model = $this->modelFor($level, $value);
 
                     if ($model !== null) {
-                        $options[$model->id] = $model->getDisplayName();
+                        $options[] = [
+                            'id' => (int) $model->getPrimaryKey(),
+                            'text' => $this->optionLabel($level, $model),
+                            'latitude' => isset($model->latitude) && $model->latitude !== null ? (float) $model->latitude : null,
+                            'longitude' => isset($model->longitude) && $model->longitude !== null ? (float) $model->longitude : null,
+                        ];
                     }
                 }
             }
@@ -463,11 +468,49 @@ class GeoAddressInput extends Widget
      *
      * @return array<int, string>
      */
+    /**
+     * Варианты уровней вместе с координатами.
+     *
+     * Раньше отдавались только id → подпись, и виджет не знал, куда
+     * двигать карту при смене селекта. Теперь каждый вариант несёт
+     * `latitude`/`longitude`, если они есть у записи: JS кладёт их в
+     * `data-lat`/`data-lng`, и карта едет без лишнего запроса.
+     *
+     * @param string $level
+     * @param array  $values
+     *
+     * @return array<int, array{id:int, text:string, latitude:float|null, longitude:float|null}>
+     */
     protected function optionsFor($level, array $values)
+    {
+        $models = $this->modelsFor($level, $values);
+        $options = [];
+
+        foreach ($models as $model) {
+            $options[] = [
+                'id' => (int) $model->getPrimaryKey(),
+                'text' => $this->optionLabel($level, $model),
+                'latitude' => isset($model->latitude) && $model->latitude !== null ? (float) $model->latitude : null,
+                'longitude' => isset($model->longitude) && $model->longitude !== null ? (float) $model->longitude : null,
+            ];
+        }
+
+        return $options;
+    }
+
+    /**
+     * Записи для уровня — запросы, как раньше в optionsFor().
+     *
+     * @param string $level
+     * @param array  $values
+     *
+     * @return \yii\db\ActiveRecord[]
+     */
+    protected function modelsFor($level, array $values)
     {
         switch ($level) {
             case 'country':
-                return ArrayHelper::map(Country::find()->active()->ordered()->all(), 'id', 'displayName');
+                return Country::find()->active()->ordered()->all();
 
             case 'region':
                 $query = Region::find()->active()->ordered();
@@ -475,7 +518,7 @@ class GeoAddressInput extends Widget
                     $query->whereCountry($values['country']);
                 }
 
-                return ArrayHelper::map($query->all(), 'id', 'displayName');
+                return $query->all();
 
             case 'city':
                 $query = City::find()->active()->roots()->ordered();
@@ -485,32 +528,37 @@ class GeoAddressInput extends Widget
                     $query->whereCountry($values['country']);
                 }
 
-                return ArrayHelper::map($query->all(), 'id', 'displayName');
+                return $query->all();
 
             case 'street':
                 if (empty($values['city'])) {
                     return [];
                 }
 
-                return ArrayHelper::map(
-                    Street::find()->active()->whereCity($values['city'])->ordered()->all(),
-                    'id',
-                    'displayName'
-                );
+                return Street::find()->active()->whereCity($values['city'])->ordered()->all();
 
             case 'house':
                 if (empty($values['street'])) {
                     return [];
                 }
 
-                return ArrayHelper::map(
-                    House::find()->active()->whereStreet($values['street'])->orderBy(['number' => SORT_ASC])->all(),
-                    'id',
-                    'fullName'
-                );
+                return House::find()->active()->whereStreet($values['street'])->orderBy(['number' => SORT_ASC])->all();
         }
 
         return [];
+    }
+
+    /**
+     * Подпись варианта для уровня.
+     *
+     * @param string $level
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return string
+     */
+    protected function optionLabel($level, $model)
+    {
+        return $level === 'house' ? (string) $model->fullName : (string) $model->getDisplayName();
     }
 
     /**

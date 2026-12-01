@@ -78,10 +78,28 @@ $mapStyle = ['height' => (int) ($config['map']['height'] ?? 300) . 'px'];
         <div class="row g-2 geo-cascade" data-role="cascade">
             <?php foreach ($fields as $level => $field): ?>
                 <?php
-                $options = ['' => '—'] + $field['options'];
-                $selectedLabel = $field['value'] !== null && isset($field['options'][$field['value']])
-                    ? (string) $field['options'][$field['value']]
-                    : '';
+                // Варианты приходят списком [{id,text,latitude,longitude}].
+                // Html::dropDownList() массив в $items понимает как optgroup,
+                // поэтому подписи идут плоским списком, а data-атрибуты —
+                // через ключ 'options' (по значению).
+                $options = ['' => '—'];
+                $optionAttrs = [];
+                $selectedLabel = '';
+
+                foreach ($field['options'] as $option) {
+                    $options[$option['id']] = $option['text'];
+
+                    if ($option['latitude'] !== null) {
+                        $optionAttrs[$option['id']]['data-lat'] = $option['latitude'];
+                    }
+                    if ($option['longitude'] !== null) {
+                        $optionAttrs[$option['id']]['data-lng'] = $option['longitude'];
+                    }
+
+                    if ((string) $field['value'] === (string) $option['id']) {
+                        $selectedLabel = $option['text'];
+                    }
+                }
                 ?>
                 <div class="col-12 col-sm-6" data-role="field" data-level="<?= Html::encode($level) ?>">
                     <?= Html::label($field['label'], $id . '-' . $level, ['class' => 'form-label']) ?>
@@ -90,6 +108,7 @@ $mapStyle = ['height' => (int) ($config['map']['height'] ?? 300) . 'px'];
                         'class' => 'form-select',
                         'data-level' => $level,
                         'disabled' => (bool) $field['disabled'],
+                        'options' => $optionAttrs,
                     ]) ?>
                     <?php /* подпись выбранного элемента: JS склеивает из них строку адреса */ ?>
                     <span data-role="list" hidden><?= Html::encode($selectedLabel) ?></span>
