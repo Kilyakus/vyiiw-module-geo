@@ -78,6 +78,104 @@ class ImportController extends BaseController
      *
      * @return array
      */
+    /**
+     * Дозаполнить уровни, которых нет среди id.
+     *
+     * Виджет присылает id только для того, что уже есть в справочнике.
+     * Остальное известно лишь строкой адреса — здесь оно ищется в базе
+     * по названию. Чего нет и там, не сохраняется: создавать записи
+     * должен импортёр, у него для этого есть вся цепочка.
+     *
+     * @param array  $found   уровень => запись
+     * @param string $address
+     *
+     * @return array
+     */
+    protected function fillMissingLevels(array $found, string $address)
+    {
+        $parts = array_values(array_filter(array_map('trim', explode(',', $address)), static function ($part) {
+            return $part !== '';
+        }));
+
+        if ($parts === []) {
+            return $found;
+        }
+
+        if (!isset($found['country']) && isset($parts[0])) {
+            $country = Country::find()->active()->andWhere(['like', 'name', $parts[0]])->one();
+
+            if ($country !== null) {
+                $found['country'] = $country;
+            }
+        }
+
+        $countryId = isset($found['country']) ? (int) $found['country']->id : null;
+
+        if (!isset($found['region']) && isset($parts[1])) {
+            $region = Region::find()->active()->andWhere(['like', 'name', $parts[1]]);
+
+            if ($countryId !== null) {
+                $region->andWhere(['country_id' => $countryId]);
+            }
+
+            $region = $region->one();
+
+            if ($region !== null) {
+                $found['region'] = $region;
+            }
+        }
+
+        if (!isset($found['city'])) {
+            foreach ($parts as $part) {
+                $city = City::find()->active()->andWhere(['like', 'name', $part]);
+
+                if ($countryId !== null) {
+                    $city->andWhere(['country_id' => $countryId]);
+                }
+
+                $city = $city->one();
+
+                if ($city !== null) {
+                    $found['city'] = $city;
+                    break;
+                }
+            }
+        }
+
+        if (!isset($found['street']) && isset($found['city'])) {
+            foreach ($parts as $part) {
+                $street = Street::find()
+                    ->active()
+                    ->whereCity((int) $found['city']->id)
+                    ->andWhere(['like', 'name', $part])
+                    ->one();
+
+                if ($street !== null) {
+                    $found['street'] = $street;
+                    break;
+                }
+            }
+        }
+
+        if (!isset($found['house']) && isset($found['street'])) {
+            $last = end($parts);
+
+            if ($last !== false) {
+                $house = House::find()
+                    ->active()
+                    ->whereStreet((int) $found['street']->id)
+                    ->whereNumber($last)
+                    ->one();
+
+                if ($house !== null) {
+                    $found['house'] = $house;
+                }
+            }
+        }
+
+        return $found;
+    }
+
     protected function saveFromIds(array $ids, string $address)
     {
         $classes = [
@@ -120,6 +218,11 @@ class ImportController extends BaseController
             ], 422);
         }
 
+        // Улица и дом могли не дойти как id: их нет в справочнике, и
+        // виджет прислал только название. Без этого шага сохранение
+        // молча теряло половину адреса — записывался один город.
+        $found = $this->fillMissingLevels($found, $address);
+
         $deepest = null;
 
         foreach (['house', 'street', 'city', 'region', 'country'] as $level) {
@@ -135,7 +238,19 @@ class ImportController extends BaseController
             $ids[$level] = (int) $model->getPrimaryKey();
         }
 
-        $display = $deepest !== null ? $deepest->getDisplayName() : $address;
+        // У дома нет name: getDisplayName() вернул бы пустую строку,
+        // и в списке результатов появилась бы пустая строка.
+        if ($deepest instanceof House) {
+            $display = trim((string) $deepest->number);
+
+            if ($deepest->building !== null && $deepest->building !== '') {
+                $display .= ', ' . $deepest->building;
+            }
+        } elseif ($deepest !== null) {
+            $display = $deepest->getDisplayName();
+        } else {
+            $display = $address;
+        }
 
         $result = [
             'display' => $display,

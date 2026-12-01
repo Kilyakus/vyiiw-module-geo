@@ -1267,25 +1267,38 @@
      */
     GeoAddressInput.prototype.applyReverse = function (data) {
         var self = this;
+        var levels = ['country', 'region', 'city', 'street', 'house'];
 
         this.lockSync = true;
 
-        var city = data.city || null;
-        var countryId = city && city.country_id ? city.country_id : null;
-        var regionId = city && city.region_id ? city.region_id : null;
+        // Что пришло из ответа. Запись с id уже есть в справочнике —
+        // её надо выбрать среди option. Запись без id пришла из OSM —
+        // такой в списке нет, её придётся добавить самим.
+        this.editing = {};
 
-        var setStreetAndHouse = function () {
-            // сначала запоминаем, что пришло из OSM: updateEnabled() внутри
-            // putPlace уже смотрит на editing, чтобы включить селекты
-            self.editing = {street: data.street, house: data.house};
-
-            if (data.street) {
-                self.putPlace('street', data.street);
+        levels.forEach(function (level) {
+            if (data[level]) {
+                self.editing[level] = data[level];
             }
+        });
 
-            if (data.house) {
-                self.putPlace('house', data.house);
+        // loadOptions перерисовывает селект с нуля: выбранное значение
+        // нужно вернуть после каждой перерисовки, иначе браузер поставит
+        // первый пункт и адрес «потеряется».
+        var restore = function (level) {
+            var place = self.editing[level];
+
+            if (!place) return;
+
+            if (place.id) {
+                self.setValue(level, place.id, self.labelOfPlace(place));
+            } else {
+                self.putPlace(level, place);
             }
+        };
+
+        var finish = function () {
+            levels.forEach(restore);
 
             self.updateEnabled();
             self.refreshLabels();
@@ -1294,39 +1307,62 @@
             self.notify();
         };
 
-        var chain = function () {
-            if (!city || !city.id) {
-                // города в справочнике нет: улицу и дом всё равно показываем,
-                // но привязать их к city_id пока не к чему
-                delete self.selected.city;
-                self.updateEnabled();
-                setStreetAndHouse();
+        // Списки грузим сверху вниз: у каждого следующего уровня контекст
+        // зависит от выбранного выше. Города может не быть вовсе — тогда
+        // улицы и дома взять из базы неоткуда, и они придут из OSM.
+        var country = this.editing.country;
+        var region = this.editing.region;
+        var city = this.editing.city;
+
+        var next = function (level) {
+            if (level === 'city') {
+                if (city && city.id) {
+                    self.loadOptions('street', { city: city.id }, function () {
+                        finish();
+                    });
+                } else {
+                    self.loadOptions('street', {}, function () {
+                        finish();
+                    });
+                }
                 return;
             }
 
-            // сначала город, затем его улицы — по ним улица и дом встанут
-            // в select со своим значением
-            self.setValue('city', city.id, city.text);
-            self.loadOptions('street', { city: city.id }, setStreetAndHouse);
+            finish();
         };
 
-        if (!countryId) {
-            chain();
-            return;
-        }
-
         this.loadOptions('country', {}, function () {
-            self.setValue('country', countryId, city.country || self.textOfOption('country', countryId));
+            restore('country');
 
-            if (!regionId) {
-                chain();
+            if (region && region.id) {
+                self.loadOptions('region', { country: self.selected.country || '' }, function () {
+                    restore('region');
+
+                    if (city && city.id) {
+                        self.loadOptions('city', { region: self.selected.region || '' }, function () {
+                            restore('city');
+                            next('city');
+                        });
+                    } else {
+                        next('city');
+                    }
+                });
+
                 return;
             }
 
-            self.loadOptions('region', { country: countryId }, function () {
-                self.setValue('region', regionId, city.region || self.textOfOption('region', regionId));
-                chain();
-            });
+            if (city && city.id) {
+                self.loadOptions('region', { country: self.selected.country || '' }, function () {
+                    self.loadOptions('city', { country: self.selected.country || '' }, function () {
+                        restore('city');
+                        next('city');
+                    });
+                });
+
+                return;
+            }
+
+            next('city');
         });
     };
 

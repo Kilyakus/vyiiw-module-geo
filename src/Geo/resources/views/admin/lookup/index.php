@@ -306,20 +306,42 @@ $js = <<<JS
         if (!node) return;
 
         var data = new URLSearchParams();
+        var known = [];
+        var unknown = false;
 
         node.querySelectorAll('select[name], input[type=hidden][name]').forEach(function (field) {
             if (field.value === '') return;
 
-            // '__osm' — временное значение для записи из OpenStreetMap,
-            // которой ещё нет в справочнике. Как id она не годится:
-            // сервер искал бы несуществующую запись и отвечал «Nothing found».
-            if (field.value === '__osm') return;
+            // '__osm' — запись из OpenStreetMap, которой ещё нет в
+            // справочнике. Её id не существует, поэтому как id она не
+            // годится; сам адрес уходит строкой, и импорт создаст запись
+            // вместе с родителями (AddressImporter идёт сверху вниз).
+            if (field.value === '__osm') {
+                unknown = true;
+                return;
+            }
 
             data.append(field.name, field.value);
+            known.push(field.name);
         });
 
         var quick = node.querySelector('[data-role="quick-input"]');
-        if (quick && quick.value) data.append('address', quick.value);
+        var address = quick && quick.value ? quick.value : '';
+
+        // Часть цепочки отсутствует в базе: шлём только координаты и
+        // строку адреса. Иначе сервер найдёт по id лишь верхушку и
+        // сохранит неполный адрес («Россия» вместо дома) — импортёр же
+        // разберёт строку и создаст недостающие записи сверху вниз.
+        //
+        // Если разбирать нечего (цепочка вся из базы), оставляем id —
+        // так сохранение не зависит от работы геокодера.
+        if (unknown && address) {
+            known.forEach(function (name) {
+                if (data.has(name)) data.delete(name);
+            });
+        }
+
+        if (address) data.append('address', address);
 
         data.append(csrfName(), csrf);
         box.textContent = '…';

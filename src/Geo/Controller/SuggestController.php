@@ -14,7 +14,9 @@ namespace vyiiw\geo\Controller;
 use vyiiw\geo\Contract\GeocoderInterface;
 use vyiiw\geo\Dto\GeocodeResult;
 use vyiiw\geo\Model\City;
+use vyiiw\geo\Model\Country;
 use vyiiw\geo\Model\House;
+use vyiiw\geo\Model\Region;
 use vyiiw\geo\Model\Street;
 use vyiiw\geo\Service\LocalityResolver;
 use Yii;
@@ -359,51 +361,129 @@ class SuggestController extends Controller
         $lat = (float) $lat;
         $lng = (float) $lng;
 
-        $radius = (int) ($this->param('radius') ?? 50);
-
         $city = City::find()
             ->active()
             ->roots()
-            ->nearby($lat, $lng, $radius, 1)
+            ->nearby($lat, $lng, (int) ($this->param('radius') ?? 50), 1)
             ->one();
+
+        $geocoder = Yii::createObject(GeocoderInterface::class);
+        $found = $geocoder->isEnabled() ? $geocoder->reverse($lat, $lng) : null;
+
+        if (!$found instanceof GeocodeResult) {
+            $found = null;
+        }
 
         $response = [
             'latitude' => $lat,
             'longitude' => $lng,
-            'city' => $this->packCity($city),
-            'street' => null,
-            'house' => null,
-            'address' => null,
-            'source' => $city !== null ? 'local' : null,
+            'country' => $this->nearbyCountry($found, $city),
+            'region' => $this->nearbyRegion($found, $city),
+            'city' => $this->nearbyCity($found, $city),
+            'street' => $this->nearbyStreet($found, $city),
+            'house' => $this->nearbyHouse($found, $city),
+            'address' => $found !== null ? $found->toArray() : null,
+            'source' => $found !== null ? 'osm' : ($city !== null ? 'local' : null),
         ];
 
-        // Город из своей базы не отменяет улицу и дом: клик рядом с домом
-        // должен заполнить всю цепочку, а не только город. Раньше здесь
-        // стоял ранний return, и селекты Street/House оставались пустыми,
-        // хотя справа OSM показывал «…, Carrer de los Montesinos, 77».
-        $geocoder = Yii::createObject(GeocoderInterface::class);
-
-        if (!$geocoder->isEnabled()) {
-            return $this->json($response);
-        }
-
-        $found = $geocoder->reverse($lat, $lng);
-
-        if (!$found instanceof GeocodeResult) {
-            return $this->json($response);
-        }
-
-        $response['source'] = 'osm';
-
-        // Адрес — то, что показать человеку (правая панель).
-        $response['address'] = $found->toArray();
-
-        // Улица и дом: сначала ищем уже заведённые записи, чтобы клик не
-        // плодил дубли, и только потом берём то, что пришло из OSM.
-        $response['street'] = $this->nearbyStreet($found, $city);
-        $response['house'] = $this->nearbyHouse($found, $response['street']);
-
         return $this->json($response);
+    }
+
+    /**
+     * Страна для каскада.
+     *
+     * @param GeocodeResult|null $found
+     * @param City|null          $city
+     *
+     * @return array|null
+     */
+    protected function nearbyCountry(?GeocodeResult $found, $city)
+    {
+        if ($city !== null && $city->country !== null) {
+            return $this->packPlace($city->country, $city->country->getDisplayName());
+        }
+
+        if ($found === null || $found->country === null) {
+            return null;
+        }
+
+        $country = null;
+
+        if ($found->countryCode !== null) {
+            $country = Country::find()->active()->whereCode(strtoupper($found->countryCode))->one();
+        }
+
+        if ($country === null) {
+            $country = Country::find()
+                ->active()
+                ->andWhere(['like', 'name', trim($found->country)])
+                ->one();
+        }
+
+        if ($country !== null) {
+            return $this->packPlace($country, $country->getDisplayName());
+        }
+
+        return $this->osmPlace($found->country, $found);
+    }
+
+    /**
+     * Регион для каскада.
+     *
+     * @param GeocodeResult|null $found
+     * @param City|null          $city
+     *
+     * @return array|null
+     */
+    protected function nearbyRegion(?GeocodeResult $found, $city)
+    {
+        if ($city !== null && $city->region !== null) {
+            return $this->packPlace($city->region, $city->region->getDisplayName());
+        }
+
+        if ($found === null || $found->region === null) {
+            return null;
+        }
+
+        $country = $this->nearbyCountry($found, $city);
+        $countryId = $country !== null && !empty($country['id']) ? $country['id'] : null;
+
+        if ($countryId !== null) {
+            $region = Region::find()
+                ->active()
+                ->whereCountry($countryId)
+                ->andWhere(['like', 'name', trim($found->region)])
+                ->one();
+
+            if ($region !== null) {
+                return $this->packPlace($region, $region->getDisplayName());
+            }
+        }
+
+        return $this->osmPlace($found->region, $found);
+    }
+
+    /**
+     * Город для каскада.
+     *
+     * @param GeocodeResult|null $found
+     * @param City|null          $city
+     *
+     * @return array|null
+     */
+    protected function nearbyCity(?GeocodeResult $found, $city)
+    {
+        if ($city !== null) {
+            return $this->packPlace($city, $city->getDisplayName());
+        }
+
+        // Города рядом нет — но OSM знает название. Отдаём его, иначе
+        // селект города остаётся пустым при заполненных улице и доме.
+        if ($found !== null && $found->city !== null) {
+            return $this->osmPlace($found->city, $found);
+        }
+
+        return null;
     }
 
     /**
@@ -480,47 +560,20 @@ class SuggestController extends Controller
     }
 
     /**
-     * Город для JSON.
+     * Улица для каскада.
      *
-     * @param \vyiiw\geo\Model\City|null $city
+     * Сначала ищем в базе — в пределах известного города. Если записи нет,
+     * отдаём название из OSM: селект не должен оставаться пустым из-за
+     * того, что улицу ещё не заводили.
      *
-     * @return array|null
-     */
-    protected function packCity($city)
-    {
-        if ($city === null) {
-            return null;
-        }
-
-        return [
-            'id' => (int) $city->id,
-            'text' => $city->getDisplayName(),
-            'latitude' => (float) $city->latitude,
-            'longitude' => (float) $city->longitude,
-            'distance' => round((float) $city->getComputed('distance', 0), 2),
-            'region' => $city->region !== null ? $city->region->getDisplayName() : null,
-            'country' => $city->country !== null ? $city->country->getDisplayName() : null,
-            'region_id' => $city->region_id !== null ? (int) $city->region_id : null,
-            'country_id' => (int) $city->country_id,
-        ];
-    }
-
-    /**
-     * Улица возле найденной точки.
-     *
-     * Сначала своя база: если улица уже заведена, селект должен выбрать
-     * именно её, а не создать вторую с тем же названием. Имя из OSM
-     * («Carrer de los Montesinos») в базу не пишется — для этого есть
-     * импорт по явной команде; здесь нужен только ответ странице.
-     *
-     * @param GeocodeResult                   $found
-     * @param \vyiiw\geo\Model\City|null    $city
+     * @param GeocodeResult|null $found
+     * @param City|null          $city
      *
      * @return array|null
      */
-    protected function nearbyStreet(GeocodeResult $found, $city)
+    protected function nearbyStreet(?GeocodeResult $found, $city)
     {
-        if ($found->street === null) {
+        if ($found === null || $found->street === null) {
             return null;
         }
 
@@ -538,60 +591,86 @@ class SuggestController extends Controller
             }
         }
 
-        return [
-            'id' => null,
-            'text' => $name,
-            'latitude' => $found->latitude,
-            'longitude' => $found->longitude,
-            'city_id' => $city !== null ? (int) $city->id : null,
-            'source' => 'osm',
-        ];
+        return $this->osmPlace($name, $found);
     }
 
     /**
-     * Дом возле найденной точки.
+     * Дом для каскада.
      *
-     * @param GeocodeResult $found
-     * @param array|null    $street
+     * @param GeocodeResult|null $found
+     * @param City|null          $city
      *
      * @return array|null
      */
-    protected function nearbyHouse(GeocodeResult $found, $street)
+    protected function nearbyHouse(?GeocodeResult $found, $city)
     {
-        if ($found->house === null) {
+        if ($found === null || $found->house === null) {
             return null;
         }
 
         $number = trim((string) $found->house);
 
-        if ($street !== null && !empty($street['id'])) {
-            $house = House::find()
+        if ($city !== null) {
+            $street = Street::find()
                 ->active()
-                ->whereStreet($street['id'])
-                ->whereNumber($number)
+                ->whereCity($city->id)
+                ->andWhere(['like', 'name', trim((string) $found->street)])
                 ->one();
 
-            if ($house !== null) {
-                // подпись — только номер: улица и город уже стоят выше в
-                // строке адреса, полное имя дало бы их повтор
-                $text = trim((string) $house->number);
+            if ($street !== null) {
+                $house = House::find()
+                    ->active()
+                    ->whereStreet($street->id)
+                    ->whereNumber($number)
+                    ->one();
 
-                if ($house->building !== null && $house->building !== '') {
-                    $text .= ', ' . $house->building;
+                if ($house !== null) {
+                    return $this->packPlace($house, $this->houseLabel($house));
                 }
-
-                return $this->packPlace($house, $text);
             }
         }
 
+        return $this->osmPlace($number, $found);
+    }
+
+    /**
+     * Запись, которой ещё нет в справочнике: только подпись и координаты.
+     *
+     * `id => null` — сигнал странице, что выбирать нечего и при сохранении
+     * это значение отправлять не нужно.
+     *
+     * @param string        $text
+     * @param GeocodeResult $found
+     *
+     * @return array
+     */
+    protected function osmPlace($text, GeocodeResult $found)
+    {
         return [
             'id' => null,
-            'text' => $number,
+            'text' => (string) $text,
             'latitude' => $found->latitude,
             'longitude' => $found->longitude,
-            'street_id' => $street !== null && !empty($street['id']) ? (int) $street['id'] : null,
             'source' => 'osm',
         ];
+    }
+
+    /**
+     * Подпись дома: номер без улицы и города — они уже стоят выше.
+     *
+     * @param \vyiiw\geo\Model\House $house
+     *
+     * @return string
+     */
+    protected function houseLabel($house)
+    {
+        $text = trim((string) $house->number);
+
+        if ($house->building !== null && $house->building !== '') {
+            $text .= ', ' . $house->building;
+        }
+
+        return $text;
     }
 
     /**
