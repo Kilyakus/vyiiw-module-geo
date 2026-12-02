@@ -434,8 +434,38 @@
 
         var toggle = pin.querySelector('[data-role="geo-map-pin-toggle"]');
 
-        pin.classList.add('is-open');
+        /*
+         * Раскрывается ОДНА фигура, а не два блока.
+         *
+         * Белая поверхность метки — обёртка `.geo-map-pin-face`. В
+         * свёрнутом виде это круг 34×34, в раскрытом — прямоугольник на
+         * всю карточку. Высоту ведём на ней, от `--geo-pin-body` до
+         * полной высоты содержимого; ширина и скругление едут тем же
+         * переходом из CSS. Поэтому круг буквально раздувается в
+         * карточку — второго прямоугольника со своей тенью и швом нет.
+         *
+         * `height` в пикселях, а не `auto`: только у числа есть начало
+         * и конец, между которыми браузер интерполирует.
+         */
+        var face = pin.querySelector('[data-role="geo-map-pin-face"]');
+        var bodyHeight = this.styleNumber(pin, '--geo-pin-body', 34);
+
+        /*
+         * Стартовое состояние фиксируем инлайном ДО включения `is-open`:
+         * круг 34×34 и переход выключен. Иначе CSS сразу отдал бы
+         * конечную ширину из `is-open`, и переходу было бы не с чего
+         * начинаться — фигура возникла бы уже раскрытой.
+         */
+        pin.style.height = '';
         card.hidden = false;
+
+        if (face) {
+            face.style.width = bodyHeight + 'px';
+            face.style.height = bodyHeight + 'px';
+            face.style.borderRadius = '50%';
+        }
+
+        pin.classList.add('is-open');
 
         if (toggle) {
             toggle.setAttribute('aria-expanded', 'true');
@@ -443,7 +473,6 @@
 
         var mapWidth = this.container.clientWidth;
         var mapHeight = this.container.clientHeight;
-        var pinLeft = parseFloat(pin.style.left) || 0;
         var pinTop = parseFloat(pin.style.top) || 0;
 
         /*
@@ -461,89 +490,308 @@
          * правого края вылезала за карту.
          */
         var bodyWidth = this.styleNumber(pin, '--geo-pin-card-w', body.offsetWidth || 286);
-        var bodyHeight = this.styleNumber(pin, '--geo-pin-head', body.offsetHeight || 34);
+        var headHeight = this.styleNumber(pin, '--geo-pin-head', 40);
 
         /*
-         * Высоту карточки тоже надо знать сразу после раскрытия. Снять
-         * `hidden` и тут же прочитать offsetHeight недостаточно: браузер
-         * ещё не пересчитал раскладку, и `offsetHeight` равен нулю.
-         * Содержимое от высоты не зависит, поэтому меряем копией
-         * параметров: одна строка = 27 px (подпись 11 + значение 12.5 +
-         * отступы), пять строк — 167 px, и это совпадает с живым DOM.
+         * Высоту содержимого здесь НЕ читаем. В этот момент фигура ещё
+         * шириной 34 px, и текст внутри переносится в узкий столбик:
+         * `scrollHeight` вернул бы 671 вместо 167. Меряем ниже, когда
+         * фигура уже знает конечную ширину и разворот.
          */
-        var cardHeight = card.offsetHeight || this.estimateCardHeight(card);
 
         /*
          * Вправо — по умолчанию. Влево — если справа не помещается, а
          * слева есть место. Считаем по телу метки, а не по острию: тело
          * растёт от левого края метки, и именно оно упирается в кадр.
          */
-        var roomRight = mapWidth - pinLeft;
-        var roomLeft = pinLeft + 34;
+        /*
+         * Место считаем по прямоугольнику метки, а не по `left`: у пина
+         * `margin-left: -17px`, и острие стоит на середине тела. Из
+         * `left` это выводится арифметикой, из прямоугольника — само.
+         * `pinRect` снят в момент `left`-позиционирования, до раскрытия.
+         */
+        var mapRect = this.container.getBoundingClientRect();
+        var pinRect = pin.getBoundingClientRect();
+        var pinFromLeft = pinRect.left - mapRect.left;
+
+        var roomRight = mapWidth - pinFromLeft;
+        var roomLeft = pinRect.right - mapRect.left;
         var flip = roomRight < bodyWidth && roomLeft >= bodyWidth;
 
         /*
-         * Если не помещается ни справа, ни слева (очень узкая карта),
-         * раскрываем в ту сторону, где места больше. Лучше карточка
-         * чуть шире кадра, чем обрезанная шапка с флагом.
+         * Если не помещается ни справа, ни слева (узкая карта), место в
+         * кадре всё равно есть — просто карточка шире его. Тогда сужаем
+         * её до свободной стороны и раскрываем туда, где места больше.
+         * Ширину задаём прямо на метке: CSS-переменную на узком экране
+         * посчитать нельзя, `100vw` не знает про отступы страницы.
          */
-        if (roomRight < bodyWidth && roomLeft < bodyWidth) {
+        var narrow = roomRight < bodyWidth && roomLeft < bodyWidth;
+
+        if (narrow) {
             flip = roomLeft > roomRight;
+
+            /*
+             * Запас 6 px, чтобы карточка не липла к кромке вплотную.
+             * Шире `roomLeft` влево карточка не влезет: при
+             * `right: 0` её правый край стоит на правой кромке тела.
+             */
+            var free = flip ? roomLeft : roomRight;
+
+            bodyWidth = Math.max(150, Math.min(bodyWidth, free - 6));
+
+            pin.style.setProperty('--geo-pin-card-w', Math.ceil(bodyWidth) + 'px');
+
+            /*
+             * В узкой карточке две колонки `dl` не помещаются: подписи
+             * вроде «Телефонный код» обрезаются в «Телефонный…». Класс
+             * переводит сетку в одну колонку — подпись над значением.
+             */
+            pin.classList.add('is-narrow');
+        } else {
+            pin.style.removeProperty('--geo-pin-card-w');
+            pin.classList.remove('is-narrow');
         }
 
         pin.classList.toggle('is-flipped', flip);
 
         /*
-         * Вертикаль. Карточка по умолчанию начинается под шапкой, то
-         * есть на `bodyHeight` ниже верха метки. Дальше её положение —
-         * это зажим между двумя границами кадра:
+         * Высота раскрытой фигуры.
          *
-         *   сверху — не выше кромки карты (6 px запас);
-         *   снизу  — не ниже кромки.
+         * Меряем её в конечном состоянии и без перехода: ставим
+         * конечную ширину, `height: auto`, читаем `scrollHeight` —
+         * это шапка вместе с содержимым при уже правильной раскладке
+         * (в узком режиме одна колонка, поэтому высота другая).
          *
-         * Зажим, а не «перевернуть наверх»: карточка и так стоит под
-         * флагом, и наверх её переставлять незачем — достаточно сдвинуть
-         * на столько, на сколько она не влезает. При этом она не должна
-         * накрыть шапку с флагом: нижняя граница сдвига — `bodyHeight`.
+         * Так надёжнее, чем складывать «шапка + scrollHeight карточки»:
+         * сумма не знает ни про перенос строк в `is-narrow`, ни про
+         * отступы, которые CSS переставил при `is-above`.
          *
-         * Один случай зажимом не решается: карточка выше кадра целиком.
-         * Тогда она просто начинается под шапкой и обрезается снизу —
-         * это честнее, чем обрезанная шапка с флагом.
+         * `transition: none` на время замера обязателен: иначе
+         * изменение ширины запустило бы переход, и `scrollHeight`
+         * прочитался бы в промежуточном состоянии.
          */
-        var bodyTop = pinTop - 42;
-        var defaultTop = bodyHeight;
+        var fullHeight = 0;
 
-        // на сколько карточка не влезает снизу / сверху при обычном положении
-        var overBottom = bodyTop + bodyHeight + cardHeight - (mapHeight - 6);
-        var overTop = 6 - bodyTop;
+        if (face) {
+            /*
+             * Замер делаем мгновенно, выключив переход только на этот
+             * тик. Без этого `width` пошёл бы анимироваться, и
+             * `scrollHeight` прочитался бы в промежуточной ширине.
+             */
+            face.style.transition = 'none';
 
-        /*
-         * Порядок разбора важен. Сначала «сдвинуть вверх», если не
-         * влезает снизу и сверху есть куда: это частый случай у нижней
-         * кромки. Только потом — «сдвинуть вниз», если не влезает
-         * сверху. Обратный порядок ронял нижние метки: верхний зажим
-         * срабатывал по `minTop`, а снизу карточка всё равно не влезала.
-         */
-        var top = defaultTop;
-        var liftUp = false;
+            /* конечная ширина и `auto` — тот вид, в каком фигура останется */
+            face.style.width = Math.ceil(bodyWidth) + 'px';
+            face.style.height = 'auto';
 
-        if (overBottom > 0) {
-            if (overBottom <= bodyTop + bodyHeight - 6) {
-                // вверх можно на столько, чтобы низ карточки лёг на кромку
-                top = defaultTop - overBottom;
-            } else if (bodyTop - cardHeight >= 6) {
-                // совсем не влезает под шапкой — раскрываем над ней
-                liftUp = true;
-                top = defaultTop;
-            }
-        } else if (overTop > 0) {
-            // метка у верхней кромки: карточка прижимается к ней
-            top = defaultTop + overTop;
+            fullHeight = face.scrollHeight;
+
+            /* назад к кругу, всё ещё без перехода */
+            face.style.width = bodyHeight + 'px';
+            face.style.height = bodyHeight + 'px';
+
+            void face.offsetHeight;
         }
 
-        card.style.top = (liftUp || top === defaultTop) ? '' : top + 'px';
+        if (!fullHeight) {
+            fullHeight = bodyHeight + this.estimateCardHeight(card);
+        }
+
+        /*
+         * Вертикаль. Раскрытая фигура растёт вниз: её верх стоит там
+         * же, где стоял круг (верх метки), а высоту мы только что
+         * померили целиком — вместе с шапкой.
+         *
+         * Если низ уходит за кромку карты, а сверху места хватает —
+         * фигура растёт вверх (`is-above`): внутри переворачивается
+         * порядок, и по кромке встаёт низ. Сдвигом не прижимаем: метка
+         * не должна съезжать с острия.
+         */
+        var bodyTop = pinTop - 42;
+
+        /*
+         * Куда растёт фигура.
+         *
+         * Вниз: верх фигуры — верх пина (`bodyTop`), значит низ —
+         * `bodyTop + fullHeight`.
+         *
+         * Вверх: низ фигуры прижат к месту флага (`bodyTop + 34`), значит
+         * верх — `bodyTop + 34 - fullHeight`.
+         *
+         * Растём вверх, если вниз не влезает, а вверх влезает. Если не
+         * влезает ни туда, ни сюда — вниз: шапка с флагом останется
+         * видимой хотя бы у нижней кромки, а обрежется дальний край
+         * содержимого, что честнее обрезанной шапки.
+         *
+         * Метка может стоять и ВЫШЕ кадра (Шпицберген: `pinTop` = −38):
+         * тогда `overBottom` всё равно положительный, а `overUp` уже
+         * отрицательный — значит фигура растёт вверх и прижимается
+         * верхом к кромке настолько, насколько может.
+         */
+        /*
+         * Рост вниз: верх фигуры = верх пина (`bodyTop`), низ =
+         * `bodyTop + fullHeight`.
+         *
+         * Рост вверх: низ прижат к месту флага, то есть на
+         * `bodyTop + bodyHeight`; верх = `bodyTop + bodyHeight - fullHeight`.
+         *
+         * Считаем не «влезает ли низ», а обрезку с ОБЕИХ сторон: сверху
+         * и снизу. У метки выше кадра (`bodyTop` = −79, Шпицберген)
+         * низ при росте вниз прекрасно влезает, а верх отрезан на 79 px
+         * вместе с шапкой и флагом. Так что просто «overBottom > 0» не
+         * годится.
+         */
+        var clipDown = Math.max(0, 6 - bodyTop) +
+            Math.max(0, bodyTop + fullHeight - (mapHeight - 6));
+
+        var upTop = bodyTop + bodyHeight - fullHeight;
+        var clipUp = Math.max(0, 6 - upTop) +
+            Math.max(0, (bodyTop + bodyHeight) - (mapHeight - 6));
+
+        /*
+         * Растём туда, где обрезки меньше. При равенстве — вниз: это
+         * привычное направление, и у метки в середине кадра разницы нет.
+         *
+         * Исключение — метка выше кадра (`bodyTop < 0`): там при равной
+         * обрезке выигрывает рост вверх. При росте вниз шапка с флагом
+         * уезжает за кромку вместе с верхом, и метка на карте просто
+         * исчезает; при росте вверх шапка остаётся видимой на месте.
+         */
+        var liftUp = clipUp < clipDown || (clipUp === clipDown && bodyTop < 0);
+
+        /* насколько фигура всё равно не влезает в выбранную сторону */
+        var overUp = Math.max(0, 6 - upTop);
 
         pin.classList.toggle('is-above', liftUp);
+
+        /*
+         * Фигуру к кромке НЕ прижимаем. Соблазн был: если она не влезает
+         * даже вверх (метка у верхней кромки, содержимое высокое), можно
+         * поставить `top: 6 - bodyTop` и обрезать дальний край. Но тогда
+         * фигура перестаёт стоять на месте флага: он уезжает вниз
+         * ровно настолько, насколько фигура не влезла (22 px у Украины
+         * на 420 px), и это читается как «иконка прыгнула».
+         *
+         * Оставляем как есть: фигура растёт от флага, а её дальний край
+         * просто уходит за кромку и обрезается картой. Флаг неподвижен —
+         * это важнее, чем видеть нижнюю строку.
+         */
+        if (face) {
+            face.style.top = '';
+            face.style.bottom = '';
+        }
+
+        /*
+         * Запуск. Фигура сейчас 34×34 без перехода. Одним махом
+         * включаем переход и ставим конечные числа — браузер
+         * интерполирует от круга к карточке. `void offsetHeight`
+         * заставляет его применить стартовое состояние, иначе оба
+         * изменения схлопнулись бы в одно и перехода не было бы вовсе.
+         */
+        if (face) {
+            /*
+             * Включаем переход и заставляем браузер применить круг 34×34
+             * как текущее состояние. Только после этого ставим конечные
+             * числа — иначе он склеит оба изменения в одно и фигура
+             * возникнет сразу раскрытой, без раздувания.
+             */
+            face.style.transition = '';
+            void face.offsetHeight;
+
+            face.style.width = Math.ceil(bodyWidth) + 'px';
+            face.style.height = Math.ceil(fullHeight) + 'px';
+            /* 10px — конечное скругление карточки, тоже через переход */
+            face.style.borderRadius = '10px';
+
+            /*
+             * Ширину снимаем после перехода: оставлять её инлайном
+             * незачем, CSS и так знает `--geo-pin-card-w`. А вот высоту
+             * снимаем сразу же — содержимое может измениться (перевод,
+             * подгрузка шрифта), и `auto` не даст фигуре обрезать себя.
+             */
+            this.afterTransition(face, function () {
+                if (pin.classList.contains('is-open')) {
+                    face.style.width = '';
+                    face.style.height = 'auto';
+                }
+            });
+        } else {
+            pin.classList.add('is-open');
+        }
+    };
+
+    /**
+     * Выполнить функцию после перехода высоты карточки.
+     *
+     * `transitionend` надёжнее таймера, но не срабатывает, если карточку
+     * успели скрыть или высота не изменилась (первый клик после
+     * загрузки в некоторых движках). Поэтому таймер — страховка, а не
+     * основной путь. Он же снимает таймер с той же карточки, если
+     * пользователь успел кликнуть ещё раз: иначе поздний обработчик
+     * прошлого раскрытия поставил бы `height: auto` уже закрытой
+     * карточке.
+     *
+     * @param {Element} card
+     * @param {Function} done
+     */
+    FormMap.prototype.afterTransition = function (card, done) {
+        var self = this;
+        var key = card.getAttribute('data-transition-key');
+        var handler;
+
+        if (!key) {
+            key = 't' + (FormMap.transitionSeq = (FormMap.transitionSeq || 0) + 1);
+            card.setAttribute('data-transition-key', key);
+        }
+
+        handler = function () {
+            if (handler.cancelled) {
+                return;
+            }
+
+            handler.cancelled = true;
+            card.removeEventListener('transitionend', onEnd);
+            clearTimeout(handler.timer);
+            done();
+        };
+
+        var onEnd = function (event) {
+            // всплывают и переходы потомков — нас интересует только высота
+            if (event && event.target !== card) {
+                return;
+            }
+
+            if (event && event.propertyName && event.propertyName !== 'height') {
+                return;
+            }
+
+            handler();
+        };
+
+        card.addEventListener('transitionend', onEnd);
+        handler.timer = setTimeout(handler, 260);
+        handler.cancel = function () {
+            handler.cancelled = true;
+            card.removeEventListener('transitionend', onEnd);
+            clearTimeout(handler.timer);
+        };
+
+        self.transitions = self.transitions || {};
+        self.transitions[key] = handler;
+    };
+
+    /**
+     * Отменить ожидание перехода для карточки.
+     *
+     * @param {Element} card
+     */
+    FormMap.prototype.cancelTransition = function (card) {
+        var key = card.getAttribute('data-transition-key');
+
+        if (key && this.transitions && this.transitions[key]) {
+            this.transitions[key].cancel();
+            delete this.transitions[key];
+        }
     };
 
     /**
@@ -587,54 +835,264 @@
 
         var parsed = parseFloat(value);
 
-        return isFinite(parsed) ? parsed : fallback;
+        if (isFinite(parsed)) {
+            return parsed;
+        }
+
+        /*
+         * Переменная может быть выражением — `min(286px, calc(100vw -
+         * 96px))` на узком экране. `getPropertyValue` вернёт его как
+         * текст, а `parseFloat` отрежет всё после `min(`. Разрешить
+         * выражение умеет только сам браузер, поэтому подставляем его в
+         * `width` временной копии: она никуда не вставлена в документ, но
+         * раскладку получает, и ширина считается по правилам CSS.
+         *
+         * Копия снимается в том же тике — ни отрисовки, ни рефлоу
+         * страницы от неё нет.
+         */
+        if (value && window.document && window.document.createElement) {
+            var probe = window.document.createElement('div');
+
+            probe.style.width = value;
+            probe.style.position = 'absolute';
+            probe.style.visibility = 'hidden';
+            probe.style.pointerEvents = 'none';
+
+            if (pin.parentNode) {
+                pin.parentNode.appendChild(probe);
+            } else {
+                return fallback;
+            }
+
+            parsed = parseFloat(window.getComputedStyle(probe).width);
+            probe.parentNode.removeChild(probe);
+
+            if (isFinite(parsed)) {
+                return parsed;
+            }
+        }
+
+        return fallback;
     };
 
     /**
      * Закрыть все раскрытые карточки.
      */
-    FormMap.prototype.closeCards = function () {
+    FormMap.prototype.closeCards = function (immediate) {
         /*
-         * Перебираем точки, а не ищем по DOM. У точек уже есть ссылки на
-         * узлы (`this.points`), и это дешевле `querySelectorAll`: при
-         * 249 метках браузер строил бы выборку на каждый кадр, а список
-         * узлов не меняется вовсе.
-         *
-         * Закрываем только открытые — их ноль или одна, поэтому цикл
-         * почти всегда пустой.
+         * Перебираем все раскрытые метки. Обычно их ноль или одна, но
+         * синхронность важнее скорости: открытой может оказаться метка
+         * до перерисовки.
          */
+        var closing = [];
+
         for (var i = 0; i < this.points.length; i++) {
             var pin = this.points[i].el;
 
-            if (!pin.classList.contains('is-open')) {
-                continue;
+            if (pin.classList.contains('is-open') || pin.classList.contains('is-closing')) {
+                closing.push(pin);
             }
+        }
 
-            var card = pin.querySelector('[data-role="geo-map-pin-card"]');
-            var toggle = pin.querySelector('[data-role="geo-map-pin-toggle"]');
-
-            pin.classList.remove('is-open');
-            pin.classList.remove('is-flipped');
-            pin.classList.remove('is-above');
-
-            if (card) {
-                card.hidden = true;
-                card.style.top = '';
-            }
-
-            if (toggle) {
-                toggle.setAttribute('aria-expanded', 'false');
-            }
+        for (var k = 0; k < closing.length; k++) {
+            this.closeCard(closing[k], immediate);
         }
     };
 
-    FormMap.prototype.pointAt = function (x, y) {
-        var origin = project(this.center[0], this.center[1], this.zoom);
+    /**
+     * Закрыть одну метку.
+     *
+     * Закрытие — не обратный отсчёт раскрытия, а два шага:
+     *
+     *  1. содержимое уходит вниз по высоте, шапка сжимается до 34 px;
+     *  2. **только после** этого снимаются `is-flipped` и `is-above`.
+     *
+     * Порядок и есть решение «иконка прыгает в центр». Раньше классы
+     * снимались сразу: кнопка шириной 286 px теряла `right: 0`
+     * (разворот влево) и мгновенно оказывалась прижатой влево, а затем
+     * анимировалась до 34 px уже в другой системе координат. Флаг
+     * пролетал через всю карточку — это читалось как прыжок в центр.
+     *
+     * Теперь сначала флаг остаётся на месте, а сжимается шапка
+     * (анимируется `width` при том же `right: 0`), потом переворот
+     * снимается уже у 34-пиксельной метки, где он ничего не меняет.
+     *
+     * @param {Element} pin
+     * @param {boolean} immediate закрыть без анимации (перерисовка кадра)
+     */
+    FormMap.prototype.closeCard = function (pin, immediate) {
+        if (!pin || !pin.classList.contains('is-open')) {
+            return;
+        }
 
-        return unproject(origin.x + x - this.container.clientWidth / 2,
-            origin.y + y - this.container.clientHeight / 2, this.zoom);
+        var card = pin.querySelector('[data-role="geo-map-pin-card"]');
+        var face = pin.querySelector('[data-role="geo-map-pin-face"]');
+        var toggle = pin.querySelector('[data-role="geo-map-pin-toggle"]');
+
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+
+        /*
+         * Снимаем ожидание прошлого раскрытия: оно могло поставить
+         * `height: auto` уже сжатой фигуре и сломать анимацию.
+         */
+        if (face) {
+            this.cancelTransition(face);
+        }
+
+        /*
+         * Переворот снимается, когда фигура уже сжалась до 34 px. Раньше
+         * `is-flipped` снимался в `finish()`, вместе с `is-open`, и это
+         * давало рывок: у развёрнутой влево метки фигура стоит на
+         * `right: 0`, а после снятия класса переходит на `left: 0`. При
+         * ширине 34 px это разные точки — флаг прыгал на 12 px в
+         * последнем кадре. Отдельный таймер, а не `transitionend`: у
+         * фигуры переходы на трёх свойствах, и событие приходит по
+         * каждому.
+         */
+        var restore = function () {
+            pin.classList.remove('is-flipped');
+            pin.classList.remove('is-above');
+        };
+
+        var finish = function () {
+            pin.classList.remove('is-open');
+            pin.classList.remove('is-closing');
+            restore();
+
+            /*
+             * Ширина, подобранная под узкий экран, снимается вместе с
+             * раскрытием. Иначе метка осталась бы с чужой шириной — и
+             * следующее открытие считало бы место от неё, а не от
+             * своей.
+             */
+            pin.style.removeProperty('--geo-pin-card-w');
+            pin.classList.remove('is-narrow');
+
+            /*
+             * Высоту, скругление и вертикальную привязку НЕ сбрасываем.
+             * Если снять их здесь вместе с `is-open`, CSS мгновенно
+             * вернёт кругу 34×34 и 50% — и в последнем кадре ширина с
+             * радиусом схлопнутся рывком, хотя высота только что дошла
+             * плавно. Оставляем числа на фигуре: следующее раскрытие
+             * само поставит их в стартовое состояние.
+             *
+             * `top`/`bottom` сбрасываем обязательно: они разные для
+             * «вниз» и «вверх», и оставленный от прошлого раскрытия
+             * инлайн сдвинул бы фигуру при следующем.
+             */
+            if (face) {
+                face.style.top = '';
+                face.style.bottom = '';
+            }
+
+            if (card) {
+                card.hidden = true;
+                card.style.opacity = '';
+            }
+        };
+
+        /*
+         * Кадр перерисовывается — анимировать нечего: метки сейчас
+         * получат новые left/top, и «сжатие» шло бы через полкарты.
+         */
+        if (immediate || !face) {
+            finish();
+
+            return;
+        }
+
+        /*
+         * Сжатие: высота фигуры уходит к 34 px. Высоту надо
+         * зафиксировать в пикселях — `auto` не интерполируется. Если
+         * фигура уже с `height: auto` (после раскрытия), читаем
+         * фактическую и ставим числом, иначе переход начнётся с «ничего».
+         */
+        pin.classList.add('is-closing');
+
+        var from = face.offsetHeight;
+        face.style.height = from + 'px';
+        void face.offsetHeight;
+
+        /*
+         * Сжатие — обратное раздуванию: все три свойства едут к кругу
+         * за один переход. Ширину и скругление ведём инлайном, потому
+         * что после `finish()` снимается `is-open`, и CSS вернул бы их
+         * мгновенно — получился бы рывок в последнем кадре.
+         */
+        var to = this.styleNumber(pin, '--geo-pin-body', 34);
+
+        face.style.width = to + 'px';
+        face.style.height = to + 'px';
+        face.style.borderRadius = '50%';
+
+        var restoreTimer = setTimeout(restore, 190);
+
+        this.afterTransition(face, function () {
+            clearTimeout(restoreTimer);
+            finish();
+        });
     };
 
+    /**
+     * Снять ожидание перехода у карточки.
+     *
+     * @param {Element} card
+     */
+    /**
+     * Разобрать точки из разметки.
+     *
+     * Точка без числовых координат отбрасывается: иначе `NaN` в
+     * проекции даёт `NaN` в стилях, и браузер молча ставит элемент в
+     * левый верхний угол — метка «прилипает» к углу карты.
+     *
+     * @return {Array<{lat: number, lng: number, el: Element}>}
+     */
+    FormMap.prototype.readPins = function () {
+        var nodes = this.container.querySelectorAll('.geo-map-pin');
+        var points = [];
+
+        for (var i = 0; i < nodes.length; i++) {
+            var lat = parseFloat(nodes[i].getAttribute('data-lat'));
+            var lng = parseFloat(nodes[i].getAttribute('data-lng'));
+
+            if (!isFinite(lat) || !isFinite(lng)) {
+                continue;
+            }
+
+            points.push({ lat: lat, lng: lng, el: nodes[i] });
+        }
+
+        return points;
+    };
+
+    /**
+     * Расставить точки по кадру с кластеризацией.
+     *
+     * ---------------------------------------------------------------------
+     * Зачем кластеризация
+     * ---------------------------------------------------------------------
+     * В справочнике стран 249 записей, у Европы их 52 на кадр: до
+     * кластеризации каждое перетаскивание двигало все DOM-узлы и
+     * расталкивало их перебором O(n²). На слабом ноутбуке это заметно
+     * лагало, а визуально получалось пятно из флагов, в котором не
+     * разобрать ни один.
+     *
+     * ---------------------------------------------------------------------
+     * Как считаем
+     * ---------------------------------------------------------------------
+     *  1. Точки проецируются в экранные координаты один раз за кадр.
+     *  2. Точки вне кадра (+ запас) выбрасываются — на зуме города
+     *     249 стран всё равно не видны.
+     *  3. Жадная кластеризация по сетке: ячейка = радиус группы, ищем
+     *     центр только в своей и соседних ячейках. Это O(n) вместо
+     *     O(n²) полного перебора, при 249 точках — доли миллисекунды.
+     *  4. Прошедшие точки получают свои DOM-узлы, группы — узел с
+     *     числом. Узлы не создаются заново на каждый кадр: пул
+     *     переиспользуется, иначе панорамирование аллоцировало бы
+     *     сотни элементов на каждое движение мыши.
+     */
     FormMap.prototype.panBy = function (dx, dy) {
         var origin = project(this.center[0], this.center[1], this.zoom);
         var center = unproject(origin.x - dx, origin.y - dy, this.zoom);
@@ -644,39 +1102,11 @@
         this.invalidate();
     };
 
-    FormMap.prototype.setZoom = function (zoom) {
-        this.zoom = Math.max(1, Math.min(19, zoom));
-        this.invalidate();
-    };
+    FormMap.prototype.pointAt = function (x, y) {
+        var origin = project(this.center[0], this.center[1], this.zoom);
 
-    FormMap.prototype.setPoint = function (lat, lng) {
-        if (lat === null || lng === null) {
-            this.position = null;
-            this.markerLayer.style.display = 'none';
-            this.writeInputs('', '');
-            return;
-        }
-
-        this.position = [lat, lng];
-        this.writeInputs(lat, lng);
-        this.render();
-    };
-
-    FormMap.prototype.writeInputs = function (lat, lng) {
-        if (!this.options.editable) {
-            return;
-        }
-
-        var latInput = document.getElementById(this.options.latitude);
-        var lngInput = document.getElementById(this.options.longitude);
-
-        if (latInput) {
-            latInput.value = lat === '' ? '' : Math.round(lat * 1e7) / 1e7;
-        }
-
-        if (lngInput) {
-            lngInput.value = lng === '' ? '' : Math.round(lng * 1e7) / 1e7;
-        }
+        return unproject(origin.x + x - this.container.clientWidth / 2,
+            origin.y + y - this.container.clientHeight / 2, this.zoom);
     };
 
     FormMap.prototype.render = function () {
@@ -770,59 +1200,41 @@
         this.renderPins(left, top);
     };
 
-    /**
-     * Разобрать точки из разметки.
-     *
-     * Точка без числовых координат отбрасывается: иначе `NaN` в
-     * проекции даёт `NaN` в стилях, и браузер молча ставит элемент в
-     * левый верхний угол — метка «прилипает» к углу карты.
-     *
-     * @return {Array<{lat: number, lng: number, el: Element}>}
-     */
-    FormMap.prototype.readPins = function () {
-        var nodes = this.container.querySelectorAll('.geo-map-pin');
-        var points = [];
-
-        for (var i = 0; i < nodes.length; i++) {
-            var lat = parseFloat(nodes[i].getAttribute('data-lat'));
-            var lng = parseFloat(nodes[i].getAttribute('data-lng'));
-
-            if (!isFinite(lat) || !isFinite(lng)) {
-                continue;
-            }
-
-            points.push({ lat: lat, lng: lng, el: nodes[i] });
+    FormMap.prototype.setPoint = function (lat, lng) {
+        if (lat === null || lng === null) {
+            this.position = null;
+            this.markerLayer.style.display = 'none';
+            this.writeInputs('', '');
+            return;
         }
 
-        return points;
+        this.position = [lat, lng];
+        this.writeInputs(lat, lng);
+        this.render();
     };
 
-    /**
-     * Расставить точки по кадру с кластеризацией.
-     *
-     * ---------------------------------------------------------------------
-     * Зачем кластеризация
-     * ---------------------------------------------------------------------
-     * В справочнике стран 249 записей, у Европы их 52 на кадр: до
-     * кластеризации каждое перетаскивание двигало все DOM-узлы и
-     * расталкивало их перебором O(n²). На слабом ноутбуке это заметно
-     * лагало, а визуально получалось пятно из флагов, в котором не
-     * разобрать ни один.
-     *
-     * ---------------------------------------------------------------------
-     * Как считаем
-     * ---------------------------------------------------------------------
-     *  1. Точки проецируются в экранные координаты один раз за кадр.
-     *  2. Точки вне кадра (+ запас) выбрасываются — на зуме города
-     *     249 стран всё равно не видны.
-     *  3. Жадная кластеризация по сетке: ячейка = радиус группы, ищем
-     *     центр только в своей и соседних ячейках. Это O(n) вместо
-     *     O(n²) полного перебора, при 249 точках — доли миллисекунды.
-     *  4. Прошедшие точки получают свои DOM-узлы, группы — узел с
-     *     числом. Узлы не создаются заново на каждый кадр: пул
-     *     переиспользуется, иначе панорамирование аллоцировало бы
-     *     сотни элементов на каждое движение мыши.
-     */
+    FormMap.prototype.setZoom = function (zoom) {
+        this.zoom = Math.max(1, Math.min(19, zoom));
+        this.invalidate();
+    };
+
+    FormMap.prototype.writeInputs = function (lat, lng) {
+        if (!this.options.editable) {
+            return;
+        }
+
+        var latInput = document.getElementById(this.options.latitude);
+        var lngInput = document.getElementById(this.options.longitude);
+
+        if (latInput) {
+            latInput.value = lat === '' ? '' : Math.round(lat * 1e7) / 1e7;
+        }
+
+        if (lngInput) {
+            lngInput.value = lng === '' ? '' : Math.round(lng * 1e7) / 1e7;
+        }
+    };
+
     FormMap.prototype.renderPins = function (left, top) {
         if (!this.points.length) {
             return;
@@ -860,10 +1272,12 @@
         /*
          * Открытая карточка привязана к экранной позиции метки. После
          * сдвига кадра эта позиция устарела бы, и панель повисла бы не
-         * там, где метка. Закрываем: при смене зума и перетаскивании
-         * пользователь смотрит на карту, а не на панель.
+         * там, где метка. Закрываем — и закрываем без анимации:
+         * `immediate`. Метки в этот момент получают новые left/top, и
+         * «сжатие» шло бы через полкарты, попутно анимируя чужие
+         * координаты.
          */
-        this.closeCards();
+        this.closeCards(true);
 
         this.layoutSingles(singles, height);
         this.layoutClusters(groups);

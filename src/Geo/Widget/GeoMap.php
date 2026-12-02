@@ -504,20 +504,45 @@ class GeoMap extends Widget
                     )
                     : '';
 
-                $content = Html::button($body . $heading, [
-                    'type' => 'button',
-                    'class' => 'geo-map-pin-toggle',
-                    'title' => $label,
-                    'aria-expanded' => 'false',
-                    'data-role' => 'geo-map-pin-toggle',
-                ]) . Html::tag('div', implode('', [
-                    Html::tag('dl', $rows, ['class' => 'geo-map-pin-card-meta']),
-                    $open,
-                ]), [
-                    'class' => 'geo-map-pin-card',
-                    'hidden' => true,
-                    'data-role' => 'geo-map-pin-card',
-                ]);
+                /*
+                 * Одна белая поверхность, а не две.
+                 *
+                 * Раньше заливка, тень и скругление были у КАЖДОГО из
+                 * двух узлов: у кнопки-пилюли с флагом и у отдельного
+                 * `div` с содержимым под ней. В раскрытом виде это
+                 * читалось как два блока — «шапка» и приклеенный к ней
+                 * прямоугольник, с швом посередине. Хуже того, карточка
+                 * гасла отдельно от шапки, и на кадре раскрытия шов
+                 * был особенно виден.
+                 *
+                 * Теперь белая фигура одна — обёртка `geo-map-pin-face`.
+                 * Она держит заливку, тень, скругление и маску, и она
+                 * же растёт: круг 34×34 → прямоугольник на всю карточку,
+                 * скругление 50% → 10px, одним переходом. Кнопка и
+                 * содержимое внутри прозрачные — они только содержимое
+                 * одной поверхности, и шву взяться неоткуда.
+                 *
+                 * Ссылка «Открыть карточку» живёт внутри содержимого,
+                 * а не внутри кнопки: интерактивный элемент внутри
+                 * `<button>` — невалидный HTML, и браузер вынес бы
+                 * ссылку из кнопки сам.
+                 */
+                $content = Html::tag('div', implode('', [
+                    Html::button($body . $heading, [
+                        'type' => 'button',
+                        'class' => 'geo-map-pin-toggle',
+                        'title' => $label,
+                        'aria-expanded' => 'false',
+                        'data-role' => 'geo-map-pin-toggle',
+                    ]),
+                    Html::tag('div', implode('', [
+                        Html::tag('dl', $rows, ['class' => 'geo-map-pin-card-meta']),
+                        $open,
+                    ]), [
+                        'class' => 'geo-map-pin-card',
+                        'data-role' => 'geo-map-pin-card',
+                    ]),
+                ]), ['class' => 'geo-map-pin-face', 'data-role' => 'geo-map-pin-face']);
             } else {
                 $content = $body;
 
