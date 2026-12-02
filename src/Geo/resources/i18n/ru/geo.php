@@ -208,6 +208,7 @@ return [
 'Clear point' => 'Сбросить точку',
 'Unknown continent.' => 'Неизвестный континент.',
 'Unknown asset.' => 'Неизвестный файл ресурсов.',
+'{n} on this spot — click to zoom in' => '{n} на этом месте — нажмите, чтобы приблизить',
 'Each pin is a country: click a flag to open the country card.' => 'Каждая метка — страна: нажмите на флаг, чтобы открыть карточку страны.',
 'Open the country card' => 'Открыть карточку страны',
 'Click a country to open its card.' => 'Нажмите на страну, чтобы открыть её карточку.',

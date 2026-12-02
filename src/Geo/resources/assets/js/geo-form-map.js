@@ -16,9 +16,53 @@
     /* сколько пикселей отступа оставить между объектом и краем карты */
     var PADDING = 24;
 
+    /*
+     * Кластеризация.
+     *
+     * Радиус — в экранных пикселях, а не в градусах: метки одного
+     * размера, и «слиплись» — это свойство экрана, а не географии. При
+     * приближении расстояние между точками растёт, и группы распадаются
+     * сами, без отдельного порога «отключать кластеры на зуме N».
+     *
+     * 44 px = тело метки (34) + зазор: две метки ближе этого сливаются
+     * в одну группу с числом. Сами метки рисуются 34 px, поэтому после
+     * кластеризации расталкивать их уже не нужно — между одиночками
+     * гарантированно больше радиуса.
+     */
+    var CLUSTER_RADIUS = 44;
+
+    /* на сколько пикселей за кадром ещё считаем точку видимой */
+    var CULL_MARGIN = 80;
+
     /* --------------------------- проекция --------------------------- */
 
+    /*
+     * Предел Меркатора: ±85.0511°. Дальше логарифм уходит в бесконечность,
+     * а вместе с ним и координаты тайлов.
+     *
+     * Это не теоретическая придирка: южная рамка Антарктиды приходит как
+     * −90, и `fit` с такой рамкой получал `north - south = Infinity`,
+     * делил на него, брал логарифм от нуля и получал NaN. Зум выходил
+     * NaN, а `render` крутил цикл тайлов, пока не кончится терпение
+     * браузера. Поэтому широта обрезается прямо в проекции — рядом все
+     * вычисления и так с ней работают.
+     */
+    var MAX_LATITUDE = 85.05112878;
+
+    function clampLat(lat) {
+        if (lat > MAX_LATITUDE) {
+            return MAX_LATITUDE;
+        }
+
+        if (lat < -MAX_LATITUDE) {
+            return -MAX_LATITUDE;
+        }
+
+        return lat;
+    }
+
     function project(lat, lng, zoom) {
+        lat = clampLat(lat);
         var size = TILE_SIZE * Math.pow(2, zoom);
         var x = (lng + 180) / 360 * size;
         var sin = Math.sin(lat * Math.PI / 180);
@@ -60,8 +104,27 @@
          * Точки стран с флагами. Разметку собирает сервер (Widget\GeoMap),
          * скрипту остаётся расставить узлы по координатам — так подсказки
          * и флаги видны даже без JS.
+         *
+         * Координаты разбираются один раз в конструкторе, а не на каждом
+         * кадре: `parseFloat` по DOM-атрибутам на каждый рендер — это
+         * лишняя работа там, где числа не меняются.
          */
-        this.pins = this.container.querySelectorAll('.geo-map-pin');
+        this.points = this.readPins();
+
+        // радиус приходит из виджета: ноль означает «не группировать»
+        this.clusterRadius = typeof options.clusterRadius === 'number'
+            ? options.clusterRadius
+            : CLUSTER_RADIUS;
+        this.cluster = this.clusterRadius > 0 && options.cluster !== false;
+        this.clusterNodes = [];
+
+        // отдельный слой: группы живут поверх меток, но под маркером
+        // выбранной записи
+        this.clusterLayer = document.createElement('div');
+        this.clusterLayer.className = 'geo-map-clusters position-absolute top-0 start-0';
+        this.container.appendChild(this.clusterLayer);
+
+        this.pendingRender = null;
 
         this.buildControls();
         this.bind();
@@ -295,12 +358,12 @@
 
         this.center = [center.lat, center.lng];
         this.pickMoved = true;
-        this.render();
+        this.invalidate();
     };
 
     FormMap.prototype.setZoom = function (zoom) {
         this.zoom = Math.max(1, Math.min(19, zoom));
-        this.render();
+        this.invalidate();
     };
 
     FormMap.prototype.setPoint = function (lat, lng) {
@@ -338,11 +401,38 @@
             return;
         }
 
+        /*
+         * Страховка на случай испорченного кадра: если зум или центр
+         * оказались не числами (битые данные, рамка через полюс),
+         * восстанавливаем осмысленное состояние вместо того, чтобы
+         * считать бесконечный набор тайлов.
+         */
+        if (!isFinite(this.zoom)) {
+            this.zoom = 4;
+        }
+
+        if (!this.center || !isFinite(this.center[0]) || !isFinite(this.center[1])) {
+            this.center = [20, 0];
+        }
+
+        this.zoom = Math.max(1, Math.min(19, Math.round(this.zoom)));
+
         var width = this.container.clientWidth;
         var height = this.container.clientHeight;
         var origin = project(this.center[0], this.center[1], this.zoom);
         var left = origin.x - width / 2;
         var top = origin.y - height / 2;
+
+        /*
+         * Контейнер нулевой ширины (скрытая вкладка, форма в модалке)
+         * даёт нули — и тогда цикл не выполнится ни разу, что и нужно.
+         * Но если размер пришёл аномально большим, кадр из тысяч тайлов
+         * повесит браузер; ограничиваем разумным максимумом.
+         */
+        if (width * height > 4000 * 4000) {
+            width = Math.min(width, 4000);
+            height = Math.min(height, 4000);
+        }
 
         var minX = Math.floor(left / TILE_SIZE);
         var maxX = Math.floor((left + width) / TILE_SIZE);
@@ -398,50 +488,376 @@
     };
 
     /**
-     * Расставить точки стран по кадру.
+     * Разобрать точки из разметки.
      *
-     * Маркеры за пределами кадра не прячем через display: узел остаётся в
-     * разметке (и в поиске по странице), просто уезжает за край — так же
-     * ведёт себя настоящая карта. Видимость считаем только для z-index:
-     * южные маркеры рисуются поверх северных, иначе флажок с юга
-     * перекрывается соседом сверху.
+     * Точка без числовых координат отбрасывается: иначе `NaN` в
+     * проекции даёт `NaN` в стилях, и браузер молча ставит элемент в
+     * левый верхний угол — метка «прилипает» к углу карты.
+     *
+     * @return {Array<{lat: number, lng: number, el: Element}>}
      */
-    FormMap.prototype.renderPins = function (left, top) {
-        if (!this.pins.length) {
-            return;
-        }
+    FormMap.prototype.readPins = function () {
+        var nodes = this.container.querySelectorAll('.geo-map-pin');
+        var points = [];
 
-        var height = this.container.clientHeight;
-        var placed = [];
-
-        for (var i = 0; i < this.pins.length; i++) {
-            var pin = this.pins[i];
-            var lat = parseFloat(pin.getAttribute('data-lat'));
-            var lng = parseFloat(pin.getAttribute('data-lng'));
+        for (var i = 0; i < nodes.length; i++) {
+            var lat = parseFloat(nodes[i].getAttribute('data-lat'));
+            var lng = parseFloat(nodes[i].getAttribute('data-lng'));
 
             if (!isFinite(lat) || !isFinite(lng)) {
                 continue;
             }
 
-            var point = project(lat, this.wrapLng(lng), this.zoom);
-            var x = point.x - left;
-            var y = point.y - top;
-
-            /*
-             * Расталкивание. У Европы полсотни столиц на 900 px кадра —
-             * маркеры слипаются в пятно, и флаг не разобрать. Сдвигаем
-             * не больше чем на полмаркера по спирали и только если
-             * место занято. Точка остаётся в пределах своего «пятачка»,
-             * поэтому ложной географии не появляется.
-             */
-            var settled = this.settle(x, y, placed);
-
-            placed.push(settled);
-
-            pin.style.left = settled.x + 'px';
-            pin.style.top = settled.y + 'px';
-            pin.style.zIndex = Math.round(Math.max(0, Math.min(1000, height + settled.y)));
+            points.push({ lat: lat, lng: lng, el: nodes[i] });
         }
+
+        return points;
+    };
+
+    /**
+     * Расставить точки по кадру с кластеризацией.
+     *
+     * ---------------------------------------------------------------------
+     * Зачем кластеризация
+     * ---------------------------------------------------------------------
+     * В справочнике стран 249 записей, у Европы их 52 на кадр: до
+     * кластеризации каждое перетаскивание двигало все DOM-узлы и
+     * расталкивало их перебором O(n²). На слабом ноутбуке это заметно
+     * лагало, а визуально получалось пятно из флагов, в котором не
+     * разобрать ни один.
+     *
+     * ---------------------------------------------------------------------
+     * Как считаем
+     * ---------------------------------------------------------------------
+     *  1. Точки проецируются в экранные координаты один раз за кадр.
+     *  2. Точки вне кадра (+ запас) выбрасываются — на зуме города
+     *     249 стран всё равно не видны.
+     *  3. Жадная кластеризация по сетке: ячейка = радиус группы, ищем
+     *     центр только в своей и соседних ячейках. Это O(n) вместо
+     *     O(n²) полного перебора, при 249 точках — доли миллисекунды.
+     *  4. Прошедшие точки получают свои DOM-узлы, группы — узел с
+     *     числом. Узлы не создаются заново на каждый кадр: пул
+     *     переиспользуется, иначе панорамирование аллоцировало бы
+     *     сотни элементов на каждое движение мыши.
+     */
+    FormMap.prototype.renderPins = function (left, top) {
+        if (!this.points.length) {
+            return;
+        }
+
+        var width = this.container.clientWidth;
+        var height = this.container.clientHeight;
+
+        var singles = [];
+        var groups = [];
+        var visible = [];
+
+        for (var i = 0; i < this.points.length; i++) {
+            var point = this.points[i];
+            var projected = project(point.lat, this.wrapLng(point.lng), this.zoom);
+            var x = projected.x - left;
+            var y = projected.y - top;
+
+            // за кадром: узлы прячем, но из разметки не убираем —
+            // поиск по странице и подсказки продолжают работать
+            if (x < -CULL_MARGIN || x > width + CULL_MARGIN ||
+                y < -CULL_MARGIN || y > height + CULL_MARGIN) {
+                continue;
+            }
+
+            visible.push({ x: x, y: y, point: point });
+        }
+
+        if (this.cluster) {
+            this.clusterPoints(visible, singles, groups);
+        } else {
+            singles = visible;
+        }
+
+        this.layoutSingles(singles, height);
+        this.layoutClusters(groups);
+    };
+
+    /**
+     * Группировка точек в группы.
+     *
+     * ---------------------------------------------------------------------
+     * Как это работает
+     * ---------------------------------------------------------------------
+     * Идём по точкам и каждую пытаемся пристроить к уже существующей
+     * группе, если до её метки не дальше clusterRadius. Иначе заводим
+     * новую группу. Метка группы стоит там, где легла её первая точка,
+     * и больше не двигается — см. ниже, почему именно так.
+     *
+     * Поиск групп — по сетке 3×3 с шагом clusterRadius: любая точка,
+     * которая может попасть в радиус, физически лежит в одной из этих
+     * девяти ячеек. Поэтому перебор ограничен десятком групп, а не всеми
+     * n, и весь проход остаётся линейным.
+     *
+     * ---------------------------------------------------------------------
+     * Почему радиус, а не фиксированные ячейки
+     * ---------------------------------------------------------------------
+     * Вариант «точка входит в ячейку сетки» пробовал: группы получаются
+     * ровнее по размеру, но центры двух соседних ячеек могут оказаться
+     * в 10 px друг от друга — кружки накладываются. Здесь наоборот:
+     * каждая точка не дальше clusterRadius от своего центра, значит
+     * центры разных групп гарантированно дальше clusterRadius друг от
+     * друга, а метка кластера — 36 px. Наложений не бывает по
+     * построению, и отдельный «развод» меток (settle) не нужен.
+     *
+     * Из нескольких подходящих групп выбирается ближайшая — иначе точка
+     * уезжала бы в первую попавшуюся и группы «расползались» в сторону.
+     *
+     * Почему метка не пересчитывается как центроид: когда центр группы
+     * уточняется после каждой добавленной точки, он «ползёт» к скоплению,
+     * затягивает следующие точки и группа неограниченно растёт — на
+     * Северной Америке получалось 25 стран в одном кружке. При якорной
+     * позиции каждая точка не дальше radius от якоря, значит два якоря
+     * дальше radius, а метка 36 px < radius 44 px — наложений нет
+     * по построению. Для приближения берётся географический центр
+     * (groupCenter), а не экранная позиция.
+     *
+     * @param {Array} visible точки в экранных координатах
+     * @param {Array} singles сюда сложить одиночные точки
+     * @param {Array} groups  сюда сложить группы
+     */
+    FormMap.prototype.clusterPoints = function (visible, singles, groups) {
+        var radius = this.clusterRadius;
+        var radius2 = radius * radius;
+        var cells = {};
+        var list = [];
+
+        var cellKey = function (value) {
+            return Math.floor(value / radius);
+        };
+
+        for (var i = 0; i < visible.length; i++) {
+            var item = visible[i];
+            var gx = cellKey(item.x);
+            var gy = cellKey(item.y);
+            var best = null;
+            var bestDist = radius2;
+
+            for (var ox = -1; ox <= 1; ox++) {
+                for (var oy = -1; oy <= 1; oy++) {
+                    var bucket = cells[(gx + ox) + ':' + (gy + oy)];
+
+                    if (!bucket) {
+                        continue;
+                    }
+
+                    for (var b = 0; b < bucket.length; b++) {
+                        var candidate = bucket[b];
+                        var dx = candidate.x - item.x;
+                        var dy = candidate.y - item.y;
+                        var dist = dx * dx + dy * dy;
+
+                        if (dist <= bestDist) {
+                            best = candidate;
+                            bestDist = dist;
+                        }
+                    }
+                }
+            }
+
+            if (!best) {
+                best = { count: 0, x: item.x, y: item.y, items: [] };
+
+                list.push(best);
+
+                var own = gx + ':' + gy;
+
+                if (!cells[own]) {
+                    cells[own] = [];
+                }
+
+                cells[own].push(best);
+            }
+
+            best.count++;
+            best.items.push(item);
+        }
+
+        for (var k = 0; k < list.length; k++) {
+            if (list[k].count === 1) {
+                singles.push(list[k].items[0]);
+            } else {
+                groups.push(list[k]);
+            }
+        }
+    };
+
+    /**
+     * Одиночные метки: показать свои узлы, группы — спрятать.
+     *
+     * @param {Array}  singles
+     * @param {number} height высота кадра, для z-index
+     */
+    FormMap.prototype.layoutSingles = function (singles, height) {
+        var shown = {};
+
+        for (var i = 0; i < singles.length; i++) {
+            var item = singles[i];
+            var pin = item.point.el;
+
+            shown[item.point.el.getAttribute('data-lat') + '|' +
+                item.point.el.getAttribute('data-lng')] = true;
+
+            pin.style.display = '';
+            pin.style.left = item.x + 'px';
+            pin.style.top = item.y + 'px';
+            pin.style.zIndex = Math.round(Math.max(0, Math.min(1000, height + item.y)));
+        }
+
+        // всё, что не одиночка, — скрыто (вошло в группу или за кадром)
+        for (var p = 0; p < this.points.length; p++) {
+            var el = this.points[p].el;
+            var key = el.getAttribute('data-lat') + '|' + el.getAttribute('data-lng');
+
+            if (!shown[key]) {
+                el.style.display = 'none';
+            }
+        }
+    };
+
+    /**
+     * Узлы групп: число внутри кружка, клик приближает на один уровень.
+     *
+     * @param {Array} groups
+     */
+    FormMap.prototype.layoutClusters = function (groups) {
+        var self = this;
+        var height = this.container.clientHeight;
+
+        /*
+         * Пул узлов. На кадре групп обычно единицы, но при
+         * панорамировании их число меняется; создавать элементы заново
+         * на каждый кадр — мусор для сборщика и мигание при наведении.
+         */
+        while (this.clusterNodes.length < groups.length) {
+            this.clusterNodes.push(this.createClusterNode());
+        }
+
+        for (var i = 0; i < this.clusterNodes.length; i++) {
+            var el = this.clusterNodes[i];
+
+            if (i >= groups.length) {
+                el.style.display = 'none';
+                continue;
+            }
+
+            var group = groups[i];
+            var label = String(group.count);
+
+            el.style.display = '';
+            el.style.left = group.x + 'px';
+            el.style.top = group.y + 'px';
+            el.style.zIndex = Math.round(Math.max(0, Math.min(1000, height + group.y)));
+
+            if (el.textContent !== label) {
+                el.textContent = label;
+            }
+
+            el.setAttribute('title', self.clusterTitle(group.count));
+            el.setAttribute('aria-label', self.clusterTitle(group.count));
+
+            // замыкание на конкретную группу: обработчик общий, данные
+            // берутся из замыкания, а не из свойств элемента
+            el.onclick = (function (target) {
+                return function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+
+                    self.zoomTo(self.zoom + 1, self.groupCenter(target));
+                };
+            })(group);
+        }
+    };
+
+    /**
+     * Новый узел группы.
+     *
+     * @return {Element}
+     */
+    FormMap.prototype.createClusterNode = function () {
+        var node = document.createElement('button');
+
+        node.type = 'button';
+        node.className = 'geo-map-cluster';
+        node.setAttribute('data-role', 'geo-map-cluster');
+
+        this.clusterLayer.appendChild(node);
+
+        return node;
+    };
+
+    /**
+     * Подпись группы: число и что будет по клику.
+     *
+     * @param {number} count
+     *
+     * @return {string}
+     */
+    FormMap.prototype.clusterTitle = function (count) {
+        var template = (this.options.labels && this.options.labels.cluster) || '';
+
+        if (template) {
+            return template.replace('{n}', count);
+        }
+
+        return count + ' — click to zoom in';
+    };
+
+    /**
+     * Приблизить и перецентроваться.
+     *
+     * Один уровень за клик: пользователь видит, как группа распадается,
+     * и не теряет ориентацию. Кадр сдвигается к центру группы — иначе
+     * после приближения та же группа осталась бы за краем.
+     *
+     * @param {number} zoom
+     * @param {Array<number>|null} center `[широта, долгота]` или null
+     */
+    FormMap.prototype.zoomTo = function (zoom, center) {
+        this.zoom = Math.max(1, Math.min(19, zoom));
+
+        if (center) {
+            this.center = [center[0], this.wrapLng(this.center ? this.center[1] : center[1])];
+
+            // долготу группы приводим к окну вокруг текущего центра,
+            // чтобы через антимеридиан карта не прыгала на полмира
+            var lng = center[1];
+            var base = this.center[1];
+
+            while (lng - base > 180) { lng -= 360; }
+            while (base - lng > 180) { lng += 360; }
+
+            this.center = [center[0], lng];
+        }
+
+        this.render();
+    };
+
+    /**
+     * Географический центр группы.
+     *
+     * Считается по точкам, без усреднения координат браузера: центр
+     * для зума нужен в градусах.
+     *
+     * @param {Object} group
+     *
+     * @return {Array<number>} `[широта, долгота]`
+     */
+    FormMap.prototype.groupCenter = function (group) {
+        var lat = 0;
+        var lng = 0;
+
+        for (var i = 0; i < group.items.length; i++) {
+            lat += group.items[i].point.lat;
+            lng += this.wrapLng(group.items[i].point.lng);
+        }
+
+        return [lat / group.items.length, lng / group.items.length];
     };
 
     /**
@@ -465,65 +881,25 @@
     };
 
     /**
-     * Отодвинуть маркер от занятых мест.
+     * Перерисовать в следующем кадре.
      *
-     * Спираль Архимеда: восемь шагов по кругу, радиус растёт. Полный
-     * перебор занятых точек тут дешевле любой умной структуры — их
-     * меньше сотни.
-     *
-     * @param {number} x
-     * @param {number} y
-     * @param {Array}  taken уже расставленные
-     *
-     * @return {{x: number, y: number}}
+     * Перетаскивание шлёт `mousemove` чаще, чем браузер успевает
+     * нарисовать кадр (на 144 Гц — до 144 событий в секунду). Без
+     * троттлинга каждое событие пересобирало бы тайлы и группы, и
+     * карта дёргалась. `requestAnimationFrame` сливает все события
+     * между кадрами в один рендер.
      */
-    FormMap.prototype.settle = function (x, y, taken) {
-        /*
-         * Тело метки — 32 px («капля» с остриём 42 px). Дистанцию берём
-         * по телам: 26 px хватает, чтобы кружки не сливались, но метки
-         * не разлетались по всей карте. Остриё при этом может заходить
-         * на соседний кружок — это нормально, оно тонкое.
-         */
-        var MIN = 26;
-        var STEP = 7;      // шаг спирали
-        var LIMIT = 44;    // дальше не отодвигаем: это уже другая точка
-
-        function clash(px, py) {
-            for (var i = 0; i < taken.length; i++) {
-                var dx = taken[i].x - px;
-                var dy = taken[i].y - py;
-
-                if (dx * dx + dy * dy < MIN * MIN) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        if (!clash(x, y)) {
-            return { x: x, y: y };
-        }
-
-        for (var radius = STEP; radius <= LIMIT; radius += STEP) {
-            var steps = 4 + radius;
-
-            for (var k = 0; k < steps; k++) {
-                var angle = (2 * Math.PI * k) / steps;
-                var px = x + radius * Math.cos(angle);
-                var py = y + radius * Math.sin(angle);
-
-                if (!clash(px, py)) {
-                    return { x: px, y: py };
-                }
-            }
-        }
-
-        return { x: x, y: y };
-    };
-
     FormMap.prototype.invalidate = function () {
-        this.render();
+        if (this.pendingRender !== null) {
+            return;
+        }
+
+        var self = this;
+
+        this.pendingRender = window.requestAnimationFrame(function () {
+            self.pendingRender = null;
+            self.render();
+        });
     };
 
     /* --------------------------- запуск ---------------------------- */
@@ -533,6 +909,16 @@
 
         list.forEach(function (options) {
             var map = new FormMap(options);
+
+            /*
+             * Ссылка на карту по id контейнера: нужна тестам и тем, кто
+             * хочет управлять кадром снаружи (например, «показать
+             * точку» из формы). В разметке она ничего не весит.
+             */
+            if (options.canvas) {
+                window.geoMaps = window.geoMaps || {};
+                window.geoMaps[options.canvas] = map;
+            }
 
             window.addEventListener('resize', function () {
                 map.invalidate();

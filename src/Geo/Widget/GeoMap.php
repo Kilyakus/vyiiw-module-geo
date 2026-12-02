@@ -134,6 +134,16 @@ class GeoMap extends Widget
     public $inlineMarkerFlags = false;
 
     /**
+     * @var int радиус группировки меток, экранные пиксели
+     *
+     * 0 — не группировать. Радиус в пикселях, а не в градусах: метки
+     * одного размера, и «слиплись» — свойство экрана. При приближении
+     * группы распадаются сами, отдельного порога «отключать на зуме N»
+     * не нужно.
+     */
+    public $clusterRadius = 44;
+
+    /**
      * @var int высота карты, пиксели
      *
      * 460 — компромисс: при кадре 900×460 объект вписывается по высоте,
@@ -460,6 +470,12 @@ class GeoMap extends Widget
             'latitude' => $this->latitudeInputId !== null ? $this->latitudeInputId : $this->id . '-latitude',
             'longitude' => $this->longitudeInputId !== null ? $this->longitudeInputId : $this->id . '-longitude',
             'zoom' => $bounds !== null ? null : ($marker !== null ? 13 : 4),
+            // радиус и подписи групп: словарь подписей — здесь, чтобы
+            // модуль не тянул i18n в JS
+            'clusterRadius' => (int) $this->clusterRadius,
+            'labels' => [
+                'cluster' => Yii::t('geo', '{n} on this spot — click to zoom in'),
+            ],
             // точки уже в разметке: скрипту нужны только их координаты,
             // в том же порядке
             'pins' => $markers !== [] ? array_map(function ($item) {

@@ -185,3 +185,56 @@
 .geo-map-marker {
     z-index: 3;
 }
+
+/* ---------------------------------------------------------------------
+ * Группы меток (кластеры).
+ *
+ * Кружок с числом внутри: сколько точек слилось. Размер не зависит от
+ * количества — иначе на плотных скоплениях узлы перекрывали бы друг
+ * друга, а на разреженных выглядели бы мелкими. Число читается лучше
+ * разницы в 4 пикселя.
+ *
+ * Клик — приблизить на один уровень: группа распадается, и видно, что
+ * внутри. Курсор и подсветка говорят об этом до клика.
+ * --------------------------------------------------------------------- */
+
+.geo-map-clusters {
+    pointer-events: none;
+}
+
+.geo-map-cluster {
+    position: absolute;
+    /* центр кружка — на точке группы, как у меток */
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--bs-primary, #0d6efd);
+    color: #fff;
+    font: 600 13px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .4);
+    transition: transform .12s ease, box-shadow .12s ease, background-color .12s ease;
+    /* на тач-экранах 36 px — минимальный размер, по которому попадают */
+    touch-action: manipulation;
+}
+
+.geo-map-cluster:hover,
+.geo-map-cluster:focus-visible {
+    background: var(--bs-primary-text-emphasis, #0a58ca);
+    transform: scale(1.1);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, .5);
+    outline: none;
+}
+
+.geo-map-cluster:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
