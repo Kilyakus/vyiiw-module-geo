@@ -72,8 +72,16 @@ class TranslationInput extends Widget
     /** @var string атрибут с основным названием */
     public $attribute = 'name';
 
-    /** @var string имя поля основного названия в форме */
-    public $name = 'name';
+    /**
+     * Имя поля основного названия в форме.
+     *
+     * Не задано — выводится из модели: `Country[name]`. Именно в таком
+     * виде его ждёт `$model->load()`; поле с голым `name` в модель не
+     * попадает, и название молча не сохранялось.
+     *
+     * @var string|null
+     */
+    public $name;
 
     /**
      * Языки для вкладок.
@@ -87,8 +95,31 @@ class TranslationInput extends Widget
      */
     public $languages;
 
-    /** @var string язык, который лежит в колонке `name` */
+    /**
+     * Язык, в котором лежит основное название (колонка `name`).
+     *
+     * Не задано — берём [[\vyiiw\geo\Module::$dataLanguage]], а без
+     * модуля (виджет в чужом приложении) — `ru` из тех же соображений,
+     * что и в модуле: справочник заполняется на языке данных, а не на
+     * языке интерфейса админки.
+     *
+     * @var string|null
+     */
     public $baseLanguage;
+
+    /**
+     * Показывать ли бейдж языка у основного поля.
+     *
+     * По умолчанию false. Подпись «Name [EN]» возле поля, в котором
+     * лежит русское название, читается как ошибка: администратор видит
+     * «Зимбабве» рядом с «EN» и не понимает, какой язык он правит.
+     * Язык основного названия и так известен по настройке модуля —
+     * помечать его на форме незачем. Включите, если в проекте несколько
+     * справочников на разных языках и подсказка нужна.
+     *
+     * @var bool
+     */
+    public $showBaseBadge = false;
 
     /** @var string 'textInput' | 'textArea' */
     public $inputType = 'textInput';
@@ -118,7 +149,9 @@ class TranslationInput extends Widget
         }
 
         if ($this->baseLanguage === null) {
-            $this->baseLanguage = static::normalizeLanguage(Yii::$app->language);
+            $this->baseLanguage = static::dataLanguage();
+        } else {
+            $this->baseLanguage = static::normalizeLanguage($this->baseLanguage);
         }
 
         if ($this->languages === null) {
@@ -128,6 +161,10 @@ class TranslationInput extends Widget
                 [static::class, 'normalizeLanguage'],
                 array_values($this->languages)
             )));
+        }
+
+        if ($this->name === null || $this->name === '') {
+            $this->name = Html::getInputName($this->model, $this->attribute);
         }
     }
 
@@ -157,6 +194,21 @@ class TranslationInput extends Widget
         }));
 
         /*
+         * Стандартная вкладка английского.
+         *
+         * Вкладка `en` — часть контракта формы, а не следствие настройки
+         * приложения: английское название нужно справочнику при любом
+         * списке языков, и в `geo_alias` оно уже лежит (его пишут
+         * миграции и импорт из OpenStreetMap). Раньше вкладка появлялась
+         * только если `en` был в `params['languages']` и не совпадал с
+         * языком приложения — из-за этого при `language = 'en-US'`
+         * английский становился «основным» и вкладки EN не было вовсе.
+         */
+        if ($this->baseLanguage !== 'en' && !in_array('en', $others, true)) {
+            array_unshift($others, 'en');
+        }
+
+        /*
          * Языки, переведённые раньше, но выпавшие из списка приложения,
          * не должны стать невидимыми: перевод есть в базе, а вкладки нет —
          * администратор не сможет его ни увидеть, ни стереть. Поэтому
@@ -176,6 +228,7 @@ class TranslationInput extends Widget
                 ? $this->label
                 : ($this->model->getAttributeLabel($this->attribute)),
             'baseLanguage' => $this->baseLanguage,
+            'showBaseBadge' => $this->showBaseBadge,
             'baseValue' => (string) $this->model->getAttribute($this->attribute),
             'languages' => $others,
             'translations' => $translations,
@@ -214,12 +267,33 @@ class TranslationInput extends Widget
             return;
         }
 
-        Alias::replaceNameTranslations(
-            $entity,
-            (int) $model->getPrimaryKey(),
-            $input,
-            static::normalizeLanguage(Yii::$app->language)
-        );
+        /*
+         * Язык колонки `name` — тот же, по которому форма решила, какие
+         * вкладки рисовать. Иначе сохранение и отрисовка расходятся:
+         * форма показывает вкладку EN, а `save()` считает `en` основным
+         * и молча выбрасывает введённое значение.
+         */
+        $baseLanguage = static::dataLanguage();
+
+        if (isset($input[$baseLanguage])) {
+            /*
+             * Основной язык живёт в колонке `name`. Если его всё-таки
+             * прислали вкладкой (значение пришло из формы с другим
+             * `baseLanguage` или из старой разметки), не теряем ввод:
+             * переносим в модель. Пустое значение не затирает название —
+             * пустая вкладка основного языка означает «не трогать».
+             */
+            $value = trim((string) $input[$baseLanguage]);
+
+            if ($value !== '' && trim((string) $model->getAttribute('name')) !== $value) {
+                $model->setAttribute('name', $value);
+                $model->save(false);
+            }
+
+            unset($input[$baseLanguage]);
+        }
+
+        Alias::replaceNameTranslations($entity, (int) $model->getPrimaryKey(), $input, $baseLanguage);
     }
 
     /**
@@ -244,6 +318,31 @@ class TranslationInput extends Widget
         unset($rows[$this->baseLanguage]);
 
         return $rows;
+    }
+
+    /**
+     * Язык, в котором ведётся справочник.
+     *
+     * Берётся из [[\vyiiw\geo\Module::$dataLanguage]]. Модуля нет (виджет
+     * подключили в чужом приложении) — `ru`: в этом языке миграции
+     * заполняют страны, и это же значение по умолчанию у модуля.
+     *
+     * Важно не путать с `Yii::$app->language`: тот задаёт язык
+     * интерфейса. При `language = 'en-US'` и русском справочнике
+     * «основным» становился английский — отсюда бейдж EN у поля с
+     * текстом «Зимбабве» и пропавшая вкладка EN.
+     *
+     * @return string
+     */
+    public static function dataLanguage()
+    {
+        $module = \vyiiw\geo\Module::instance();
+
+        if ($module !== null) {
+            return $module->dataLanguage();
+        }
+
+        return 'ru';
     }
 
     /**

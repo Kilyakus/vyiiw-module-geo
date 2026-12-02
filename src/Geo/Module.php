@@ -87,6 +87,35 @@ class Module extends BaseModule implements BootstrapInterface
     public $pageSize = 50;
 
     /**
+     * Язык, в котором хранятся названия справочника (`geo_country.name`
+     * и родственные колонки), коротким кодом: `ru`, `en`, `de`.
+     *
+     * Отдельная настройка, а не `Yii::$app->language`: язык интерфейса и
+     * язык данных — разные вещи. Админка может быть переведена на
+     * английский (`en-US`), а справочник при этом заполнен по-русски.
+     * Раньше форма названия брала язык приложения, и тогда английский
+     * становился «основным»: бейдж EN у поля «Name», вкладки EN нет,
+     * а русское название лежало в поле, подписанном как английское.
+     *
+     * По умолчанию `ru` — в этом языке миграции заполняют страны
+     * (`Зимбабве` в колонке `name`, `Zimbabwe` — перевод в `geo_alias`).
+     * Если справочник ведётся на другом языке, укажите его здесь:
+     *
+     *     'modules' => [
+     *         'geo' => [
+     *             'class' => \vyiiw\geo\Module::class,
+     *             'dataLanguage' => 'en',
+     *         ],
+     *     ],
+     *
+     * Используется [[\vyiiw\geo\Widget\TranslationInput]] и импортом
+     * из OpenStreetMap.
+     *
+     * @var string
+     */
+    public $dataLanguage = 'ru';
+
+    /**
      * Включить дозаполнение из OpenStreetMap.
      *
      * Фронтенд всегда работает только с локальной БД. Внешний сервис
@@ -309,6 +338,95 @@ class Module extends BaseModule implements BootstrapInterface
     public function adminPrefix()
     {
         return trim((string) $this->adminPrefix, '/');
+    }
+
+    /**
+     * Язык справочника коротким кодом.
+     *
+     * `Yii::$app->language` здесь намеренно не используется: это язык
+     * интерфейса, а не данных. Подробности — в [[dataLanguage]].
+     *
+     * @return string
+     */
+    public function dataLanguage()
+    {
+        $language = strtolower(trim((string) $this->dataLanguage));
+
+        if ($language === '') {
+            return 'ru';
+        }
+
+        // «ru-RU» → «ru»: в `geo_alias.language` хранятся короткие коды
+        $short = preg_split('/[-_]/', $language)[0];
+
+        return $short !== '' ? $short : $language;
+    }
+
+    /**
+     * Экземпляр модуля в текущем приложении.
+     *
+     * Реестр `Module::getInstance()` заполняется только при ленивом
+     * создании модуля через `getModule($id)`; при загрузке из
+     * `bootstrap` модуль создаётся другим путём и в реестр может не
+     * попасть. Поэтому смотрим на загруженные модули, а если нужного
+     * среди них нет — на объявления в конфиге и создаём только его,
+     * не трогая чужие модули приложения.
+     *
+     * @return self|null
+     */
+    public static function instance()
+    {
+        $app = Yii::$app;
+
+        if ($app === null || !($app instanceof Application)) {
+            return null;
+        }
+
+        foreach ($app->getModules(true) as $module) {
+            if ($module instanceof self) {
+                return $module;
+            }
+        }
+
+        foreach ($app->getModules() as $id => $definition) {
+            if (!self::isOwnDefinition($definition)) {
+                continue;
+            }
+
+            $module = $app->getModule($id);
+
+            if ($module instanceof self) {
+                return $module;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Относится ли объявление модуля из конфига к этому классу.
+     *
+     * @param mixed $definition массив конфига, объект или строка класса
+     *
+     * @return bool
+     */
+    protected static function isOwnDefinition($definition)
+    {
+        if ($definition instanceof self) {
+            return true;
+        }
+
+        if (is_string($definition)) {
+            return is_a($definition, static::class, true);
+        }
+
+        if (is_array($definition)) {
+            $class = $definition['class'] ?? null;
+
+            return is_string($class) && is_a($class, static::class, true);
+        }
+
+        return false;
     }
 
     /**

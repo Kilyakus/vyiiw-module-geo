@@ -44,7 +44,6 @@ $this->params['breadcrumbs'][] = $this->title;
     'entityId' => $model->id,
     'model' => $model,
     'attribute' => 'name',
-    'name' => 'name',
 ]) ?>
 <?= $form->field($model, 'code')->textInput(['maxlength' => true]) ?>
 <?= $form->field($model, 'type')->dropDownList(Region::typeList()) ?>

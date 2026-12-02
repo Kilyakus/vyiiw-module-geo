@@ -67,7 +67,6 @@ $codeField = $form->field($model, 'code')->textInput([
     'entityId' => $model->id,
     'model' => $model,
     'attribute' => 'name',
-    'name' => 'name',
 ]) ?>
 <?php // список континентов — единый источник: форма, миграция, фильтры ?>
 <?= $form->field($model, 'continent')->dropDownList(Continents::list(), ['prompt' => '—']) ?>

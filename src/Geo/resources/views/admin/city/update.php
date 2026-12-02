@@ -45,7 +45,6 @@ $this->params['breadcrumbs'][] = $this->title;
     'entityId' => $model->id,
     'model' => $model,
     'attribute' => 'name',
-    'name' => 'name',
 ]) ?>
 <?= $form->field($model, 'type')->dropDownList(City::typeList()) ?>
 <?= $form->field($model, 'postal_code')->textInput(['maxlength' => 16]) ?>

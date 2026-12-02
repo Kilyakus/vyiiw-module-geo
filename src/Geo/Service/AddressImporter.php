@@ -464,7 +464,17 @@ class AddressImporter extends Component
             return;
         }
 
-        Alias::replaceNameTranslations($entity, $entityId, ['en' => $english], 'ru');
+        // язык основного названия — из настроек модуля, а не зашитый `ru`:
+        // при `dataLanguage = 'en'` английский уже лежит в колонке `name`
+        // и переводом дублировать его не нужно
+        $module = \vyiiw\geo\Module::instance();
+        $baseLanguage = $module !== null ? $module->dataLanguage() : 'ru';
+
+        if ($baseLanguage === 'en') {
+            return;
+        }
+
+        Alias::replaceNameTranslations($entity, $entityId, ['en' => $english], $baseLanguage);
     }
 
     /**

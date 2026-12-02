@@ -16,6 +16,7 @@
  * @var string $name
  * @var string $label
  * @var string $baseLanguage
+ * @var bool $showBaseBadge
  * @var string $baseValue
  * @var string[] $languages
  * @var array<string, string> $translations
@@ -46,7 +47,8 @@ $input = function (string $fieldName, string $value, array $options) use ($input
 <div class="col-md-6 translation-input" data-translation-input>
     <label class="form-label" for="<?= Html::encode($id) ?>">
         <?= Html::encode($label) ?>
-        <?php if ($baseLanguage !== ''): ?>
+        <?php // бейдж языка основного поля скрыт: подпись «Name [EN]» рядом с русским названием читается как ошибка ?>
+        <?php if ($showBaseBadge && $baseLanguage !== ''): ?>
             <span class="badge text-bg-secondary ms-1"><?= Html::encode(strtoupper($baseLanguage)) ?></span>
         <?php endif; ?>
     </label>
