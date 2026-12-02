@@ -17,6 +17,7 @@ use vyiiw\geo\Model\Country;
 use vyiiw\geo\Model\House;
 use vyiiw\geo\Model\Region;
 use vyiiw\geo\Model\Street;
+use vyiiw\geo\Widget\TranslationInput;
 use Yii;
 use yii\base\Application;
 use yii\base\BootstrapInterface;
@@ -87,33 +88,38 @@ class Module extends BaseModule implements BootstrapInterface
     public $pageSize = 50;
 
     /**
-     * Язык, в котором хранятся названия справочника (`geo_country.name`
-     * и родственные колонки), коротким кодом: `ru`, `en`, `de`.
+     * Язык системной колонки `name`.
      *
-     * Отдельная настройка, а не `Yii::$app->language`: язык интерфейса и
-     * язык данных — разные вещи. Админка может быть переведена на
-     * английский (`en-US`), а справочник при этом заполнен по-русски.
-     * Раньше форма названия брала язык приложения, и тогда английский
-     * становился «основным»: бейдж EN у поля «Name», вкладки EN нет,
-     * а русское название лежало в поле, подписанном как английское.
+     * Колонка `name` в таблицах справочника (`geo_country.name`,
+     * `geo_city.name`, …) — **системная**: в ней всегда лежит английское
+     * название. Форма её не показывает, администратор правит языки во
+     * вкладках, а вкладка `en` читает и пишет именно эту колонку.
      *
-     * По умолчанию `ru` — в этом языке миграции заполняют страны
-     * (`Зимбабве` в колонке `name`, `Zimbabwe` — перевод в `geo_alias`).
-     * Если справочник ведётся на другом языке, укажите его здесь:
-     *
-     *     'modules' => [
-     *         'geo' => [
-     *             'class' => \vyiiw\geo\Module::class,
-     *             'dataLanguage' => 'en',
-     *         ],
-     *     ],
-     *
-     * Используется [[\vyiiw\geo\Widget\TranslationInput]] и импортом
-     * из OpenStreetMap.
+     * Менять это значение не нужно и не рекомендуется: поиск, импорт из
+     * OpenStreetMap и внешние интеграции рассчитывают на английский в
+     * `name`. Настройка оставлена единственной точкой на случай, когда
+     * справочник поставляется целиком на другом языке (например, только
+     * русские названия и никаких переводов) — тогда `name` будет
+     * считаться колонкой этого языка, а вкладка `en` встанет на его
+     * место.
      *
      * @var string
      */
-    public $dataLanguage = 'ru';
+    public $dataLanguage = 'en';
+
+    /**
+     * Языки, которые показываются вкладками в форме названия.
+     *
+     * Порядок вкладок = порядок в массиве. Пусто — берём
+     * `urlManager->languages` или `params['languages']`, а если языков в
+     * приложении не объявлено — `['ru', 'en']`.
+     *
+     * Язык системной колонки ([[dataLanguage]]) вкладкой не становится:
+     * он и есть `name`.
+     *
+     * @var string[]|null
+     */
+    public $languages;
 
     /**
      * Включить дозаполнение из OpenStreetMap.
@@ -341,10 +347,7 @@ class Module extends BaseModule implements BootstrapInterface
     }
 
     /**
-     * Язык справочника коротким кодом.
-     *
-     * `Yii::$app->language` здесь намеренно не используется: это язык
-     * интерфейса, а не данных. Подробности — в [[dataLanguage]].
+     * Язык системной колонки `name` коротким кодом (`en`).
      *
      * @return string
      */
@@ -353,13 +356,43 @@ class Module extends BaseModule implements BootstrapInterface
         $language = strtolower(trim((string) $this->dataLanguage));
 
         if ($language === '') {
-            return 'ru';
+            return 'en';
         }
 
-        // «ru-RU» → «ru»: в `geo_alias.language` хранятся короткие коды
+        // «en-US» → «en»: в `geo_alias.language` хранятся короткие коды
         $short = preg_split('/[-_]/', $language)[0];
 
         return $short !== '' ? $short : $language;
+    }
+
+    /**
+     * Языки вкладок в форме названия.
+     *
+     * Порядок [[languages]] сохраняется; язык системной колонки из
+     * списка не исключается — вкладка для него строится отдельно и
+     * пишет в `name`.
+     *
+     * @return string[]
+     */
+    public function languages()
+    {
+        if (is_array($this->languages) && $this->languages !== []) {
+            $languages = [];
+
+            foreach ($this->languages as $language) {
+                $language = TranslationInput::normalizeLanguage($language);
+
+                if ($language !== '' && !in_array($language, $languages, true)) {
+                    $languages[] = $language;
+                }
+            }
+
+            if ($languages !== []) {
+                return $languages;
+            }
+        }
+
+        return TranslationInput::detectLanguages();
     }
 
     /**

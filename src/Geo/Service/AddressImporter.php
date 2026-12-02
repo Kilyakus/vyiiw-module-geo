@@ -440,41 +440,60 @@ class AddressImporter extends Component
             return;
         }
 
-        $english = trim((string) ($result->translations['en'] ?? ''));
-
-        if ($english === '') {
-            return;
-        }
-
-        // `namedetails` относится к объекту, который нашёл геокодер (чаще
-        // всего это улица или город), а метод зовут для всех уровней сразу.
-        // «Almaty» — перевод города Алматы, а не страны Казахстан: берём
-        // перевод только когда он совпадает с названием самого объекта.
+        /*
+         * `namedetails` относится к объекту, который нашёл геокодер
+         * (чаще всего это улица или город), а метод зовут для всех
+         * уровней сразу. «Almaty» — перевод города Алматы, а не страны
+         * Казахстан: берём перевод только когда он совпадает с
+         * названием самого объекта.
+         */
         $source = $result->translations['source'] ?? null;
-        $name = (string) $model->getAttribute('name');
+        $name = trim((string) $model->getAttribute('name'));
 
         if ($source !== null && $source !== '' && $name !== '' && $source !== $name) {
             return;
         }
 
-        $entityId = (int) $model->getPrimaryKey();
+        $english = trim((string) ($result->translations['en'] ?? ''));
 
-        // перевод уже есть — не трогаем
-        if (isset(Alias::nameTranslations($entity, $entityId)['en'])) {
-            return;
+        /*
+         * Английское название — в системную колонку `name`: она и есть
+         * «английский по умолчанию». Остальные языки из `namedetails`
+         * уходят переводами, чтобы вкладки RU/DE/ES заполнились сами.
+         */
+        if ($english !== '' && $name !== $english) {
+            $model->setAttribute('name', $english);
+            $model->save(false);
         }
 
-        // язык основного названия — из настроек модуля, а не зашитый `ru`:
-        // при `dataLanguage = 'en'` английский уже лежит в колонке `name`
-        // и переводом дублировать его не нужно
         $module = \vyiiw\geo\Module::instance();
-        $baseLanguage = $module !== null ? $module->dataLanguage() : 'ru';
+        $baseLanguage = $module !== null ? $module->dataLanguage() : 'en';
 
-        if ($baseLanguage === 'en') {
-            return;
+        $translations = [];
+
+        foreach ((array) $result->translations as $language => $value) {
+            $language = strtolower(trim((string) $language));
+            $value = trim((string) $value);
+
+            if ($language === '' || $language === 'source' || $value === '') {
+                continue;
+            }
+
+            // «en-US» → «en» и т. п.
+            $short = preg_split('/[-_]/', $language)[0] ?: $language;
+            $language = (string) $short;
+
+            // язык системной колонки в переводах не дублируется
+            if ($language === $baseLanguage) {
+                continue;
+            }
+
+            $translations[$language] = $value;
         }
 
-        Alias::replaceNameTranslations($entity, $entityId, ['en' => $english], $baseLanguage);
+        if ($translations !== []) {
+            Alias::replaceNameTranslations($entity, (int) $model->getPrimaryKey(), $translations, $baseLanguage);
+        }
     }
 
     /**

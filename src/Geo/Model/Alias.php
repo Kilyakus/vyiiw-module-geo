@@ -399,40 +399,21 @@ class Alias extends ActiveRecord
         }
 
         /*
-         * Строка `geo_alias` с языком основного названия — мусор: это же
-         * значение лежит в колонке `name`. Раньше такие строки копились
-         * (форма сохраняла вкладку EN, когда основным считался `en`),
-         * и при смене `dataLanguage` они всплывали как перевод языка,
-         * который в справочнике основой не является.
+         * Строка `geo_alias` с языком системной колонки — мусор: это же
+         * значение лежит в `name`. Раньше такие строки копились, когда
+         * основным считался язык интерфейса, и всплывали переводом
+         * языка, который в справочнике основой не является.
          */
         if ($baseLanguage !== null && $baseLanguage !== '' && isset($existing[$baseLanguage])) {
             $existing[$baseLanguage]->delete();
             unset($existing[$baseLanguage]);
         }
 
-        /*
-         * Английский перевод завели в той же отправке — автотранслит
-         * («testovaya strana» рядом с «Test Country») больше не нужен.
-         * `LatinAliasBehavior` пишет его на `EVENT_AFTER_INSERT`, то есть
-         * раньше, чем контроллер доходит до переводов, и сам убрать не
-         * может: про вкладки он ничего не знает.
-         */
-        if (isset($values['en']) && trim((string) $values['en']) !== '') {
-            foreach (self::find()
-                ->forEntity($entity, $entityId)
-                ->andWhere(['source' => self::SOURCE_AUTO, 'language' => 'en'])
-                ->all() as $row) {
-                if (!isset($existing['en']) || $row->id !== $existing['en']->id) {
-                    $row->delete();
-                }
-            }
-        }
-
         foreach ($values as $language => $value) {
             $language = trim((string) $language);
             $value = trim((string) $value);
 
-            // основной язык живёт в колонке `name`, не в переводах
+            // язык системной колонки живёт в `name`, не в переводах
             if ($language === '' || ($baseLanguage !== null && $language === $baseLanguage)) {
                 continue;
             }

@@ -66,7 +66,7 @@ SQL Server. Сторонних пакетов нет — только `yiisoft/y
 | Ответ подсказки с `ancestors` **и** `parents` | `LocalityResolver::formatOne()` |
 | Запись по id **или** названию (`Geo::country($idOrName)`) | `Service/GeoLookup` |
 | Переводы названий из OSM (`name:en` → перевод названия) | `namedetails=1`, `GeocodeResult::$translations`, `AddressImporter::fillEnglishName()` |
-| Название с переводами: вкладки языков вместо колонки `name_en` | `Widget/TranslationInput`, `Alias::replaceNameTranslations()`; основной язык — `Module::$dataLanguage` |
+| Название с переводами: вкладки языков вместо колонки `name_en` | `Widget/TranslationInput`, `Alias::replaceNameTranslations()`; `name` — системная английская, все языки во вкладках |
 | Склонения для SEO-шаблонов (было: `morphos\Russian`) | `Helper/Inflector` |
 | Синонимы названий: сбор `alt_name`/`old_name`/`int_name`/`name:*` из OSM | `Helper/AliasParser`, `AddressImporter::fillAliases()` |
 | Поле «Синонимы» в админке с разделением ручных, OSM и автоматических | `Widget/AliasInput`, `Alias::replace()` |

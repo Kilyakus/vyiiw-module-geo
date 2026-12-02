@@ -19,28 +19,39 @@ use yii\base\Widget;
 use yii\helpers\Html;
 
 /**
- * Название объекта с переводами: основное поле + вкладки языков.
+ * Название объекта с переводами: вкладки языков.
  *
  * Заменяет колонку `name_en`, из-за которой английское название жило в
- * отдельном поле, а остальные языки — нигде. Идея взята из
- * `kilyakus\package\translate\widgets\TranslateForm` (вкладки по языкам,
- * основной язык активен, значения подставляются из основного поля), но
- * хранение — в `geo_alias`: у модуля уже есть таблица с колонками
- * `language` и `source`, и вторая таблица рядом с ней не нужна.
+ * отдельном поле, а остальные языки — нигде.
  *
  * ---------------------------------------------------------------------------
- * Как это выглядит
+ * Как это устроено
  * ---------------------------------------------------------------------------
- * Одно поле «Название» (основной язык приложения) и под ним вкладки
- * остальных языков из [[languages]]. Переведённые языки помечены
- * счётчиком — видно, какие вкладки заполнены, не открывая их.
+ * Колонка `name` — **системная**: в ней всегда английское название. В
+ * форме она не показывается отдельным полем: администратор видит один
+ * блок с вкладками языков, и вкладка `en` — это и есть `name`.
+ *
+ * Вкладки — все языки из [[languages]] в том порядке, в каком их задали.
+ * По умолчанию это `urlManager->languages` / `params['languages']`, а
+ * если языков в приложении не объявлено — `ru, en`.
  *
  * ---------------------------------------------------------------------------
  * Что пишется в базу
  * ---------------------------------------------------------------------------
- * Основное название — обычная колонка `name` модели.
- * Переводы — строки `geo_alias` с `source = 'name'` и `language = 'en'`.
- * Пустая вкладка удаляет перевод именно этого языка.
+ * Вкладка языка системной колонки (`en`) — атрибут `name` модели.
+ * Остальные вкладки — строки `geo_alias` с `source = 'name'` и кодом
+ * языка в `language`.
+ *
+ * Пустая вкладка удаляет перевод именно этого языка. Пустая вкладка
+ * английского не стирает `name`: колонка обязательна и служит ключом
+ * для поиска — англичане проверят её вручную через импорт.
+ *
+ * ---------------------------------------------------------------------------
+ * Что видно в списках
+ * ---------------------------------------------------------------------------
+ * Списки и автодополнение показывают перевод на язык интерфейса, а если
+ * его нет — английское значение из `name`. Это делает
+ * [[\vyiiw\geo\Model\GeoModel::getDisplayName()]].
  *
  * ---------------------------------------------------------------------------
  * Типы полей
@@ -54,7 +65,7 @@ use yii\helpers\Html;
 class TranslationInput extends Widget
 {
     /**
-     * Сущность для пар «основное название — перевод».
+     * Сущность для пар «название — перевод».
      *
      * Обязательна, потому что Widget::run() не знает, к какой таблице
      * относится модель.
@@ -66,60 +77,32 @@ class TranslationInput extends Widget
     /** @var int|null id объекта; null — новый, переводы не читаются */
     public $entityId;
 
-    /** @var GeoModel|null модель — источник основного названия */
+    /** @var GeoModel|null модель — источник системного названия */
     public $model;
 
-    /** @var string атрибут с основным названием */
+    /** @var string атрибут с системным названием (английским) */
     public $attribute = 'name';
 
     /**
-     * Имя поля основного названия в форме.
+     * Языки вкладок.
      *
-     * Не задано — выводится из модели: `Country[name]`. Именно в таком
-     * виде его ждёт `$model->load()`; поле с голым `name` в модель не
-     * попадает, и название молча не сохранялось.
-     *
-     * @var string|null
-     */
-    public $name;
-
-    /**
-     * Языки для вкладок.
-     *
-     * Не задано — берём `Yii::$app->urlManager->languages` (совместимо
-     * с `kilyakus/yii2-component-urlmanager`), затем
-     * `Yii::$app->params['languages']`. Если ни там, ни там нет —
-     * остаётся только `en`, чтобы вкладки всё равно были.
+     * Не задано — берём из модуля ([[\vyiiw\geo\Module::languages()]]),
+     * а без модуля — `urlManager->languages` → `params['languages']` →
+     * `['ru', 'en']`.
      *
      * @var array<string|int, string>|null
      */
     public $languages;
 
     /**
-     * Язык, в котором лежит основное название (колонка `name`).
+     * Язык системной колонки `name`.
      *
-     * Не задано — берём [[\vyiiw\geo\Module::$dataLanguage]], а без
-     * модуля (виджет в чужом приложении) — `ru` из тех же соображений,
-     * что и в модуле: справочник заполняется на языке данных, а не на
-     * языке интерфейса админки.
+     * Не задано — [[\vyiiw\geo\Module::dataLanguage()]], а без модуля `en`.
+     * Вкладка этого языка пишет в `name` модели.
      *
      * @var string|null
      */
     public $baseLanguage;
-
-    /**
-     * Показывать ли бейдж языка у основного поля.
-     *
-     * По умолчанию false. Подпись «Name [EN]» возле поля, в котором
-     * лежит русское название, читается как ошибка: администратор видит
-     * «Зимбабве» рядом с «EN» и не понимает, какой язык он правит.
-     * Язык основного названия и так известен по настройке модуля —
-     * помечать его на форме незачем. Включите, если в проекте несколько
-     * справочников на разных языках и подсказка нужна.
-     *
-     * @var bool
-     */
-    public $showBaseBadge = false;
 
     /** @var string 'textInput' | 'textArea' */
     public $inputType = 'textInput';
@@ -130,8 +113,8 @@ class TranslationInput extends Widget
     /** @var string подпись блока */
     public $label;
 
-    /** @var bool показывать вкладки, даже если языков меньше двух */
-    public $forceTabs = false;
+    /** @var bool показывать вкладки, даже если язык один */
+    public $forceTabs = true;
 
     /**
      * {@inheritdoc}
@@ -163,8 +146,8 @@ class TranslationInput extends Widget
             )));
         }
 
-        if ($this->name === null || $this->name === '') {
-            $this->name = Html::getInputName($this->model, $this->attribute);
+        if ($this->entityId === null && $this->model->getPrimaryKey() !== null) {
+            $this->entityId = (int) $this->model->getPrimaryKey();
         }
     }
 
@@ -189,23 +172,17 @@ class TranslationInput extends Widget
     {
         $translations = $this->readTranslations();
 
-        $others = array_values(array_filter($this->languages, function ($language) {
-            return $language !== $this->baseLanguage;
-        }));
-
         /*
-         * Стандартная вкладка английского.
-         *
-         * Вкладка `en` — часть контракта формы, а не следствие настройки
-         * приложения: английское название нужно справочнику при любом
-         * списке языков, и в `geo_alias` оно уже лежит (его пишут
-         * миграции и импорт из OpenStreetMap). Раньше вкладка появлялась
-         * только если `en` был в `params['languages']` и не совпадал с
-         * языком приложения — из-за этого при `language = 'en-US'`
-         * английский становился «основным» и вкладки EN не было вовсе.
+         * Языки вкладок в заданном порядке. Системный язык (обычно `en`)
+         * добавляется в конец, если его не перечислили в конфиге: без
+         * вкладки английского колонку `name` нельзя ни увидеть, ни
+         * поправить. В начало его не ставим — порядок языков задаёт
+         * администратор, и «RU первой» из конфига должен сохраняться.
          */
-        if ($this->baseLanguage !== 'en' && !in_array('en', $others, true)) {
-            array_unshift($others, 'en');
+        $languages = $this->languages;
+
+        if (!in_array($this->baseLanguage, $languages, true)) {
+            $languages[] = $this->baseLanguage;
         }
 
         /*
@@ -216,38 +193,46 @@ class TranslationInput extends Widget
          */
         $missing = array_values(array_diff(array_keys(array_filter($translations, function ($value) {
             return $value !== '';
-        })), $others));
+        })), $languages));
 
         sort($missing);
 
-        $others = array_merge($others, $missing);
+        $languages = array_merge($languages, $missing);
+
+        $filled = array_values(array_filter($languages, function ($language) use ($translations) {
+            if ($language === $this->baseLanguage) {
+                return trim((string) $this->model->getAttribute($this->attribute)) !== '';
+            }
+
+            return isset($translations[$language]) && $translations[$language] !== '';
+        }));
 
         return $this->render('translation-input', [
-            'name' => $this->name,
             'label' => $this->label !== null
                 ? $this->label
                 : ($this->model->getAttributeLabel($this->attribute)),
             'baseLanguage' => $this->baseLanguage,
-            'showBaseBadge' => $this->showBaseBadge,
+            'baseName' => Html::getInputName($this->model, $this->attribute),
             'baseValue' => (string) $this->model->getAttribute($this->attribute),
-            'languages' => $others,
+            'languages' => $languages,
             'translations' => $translations,
             'inputType' => $this->inputType,
             'inputOptions' => $this->inputOptions,
             'forceTabs' => $this->forceTabs,
-            'filled' => array_values(array_filter($others, function ($language) use ($translations) {
-                return isset($translations[$language]) && $translations[$language] !== '';
-            })),
+            'filled' => $filled,
         ]);
     }
 
     /**
-     * Сохранить переводы из POST.
+     * Сохранить вкладки языков из POST.
      *
      * Вызывается контроллером после сохранения модели — тогда у неё уже
      * есть id, к которому привязываются переводы.
      *
-     * Формат POST: `translations[en] => 'Yekaterinburg'`.
+     * Формат POST: `translations[ru] => 'Зимбабве'`.
+     *
+     * Вкладка языка системной колонки (по умолчанию `en`) пишется в
+     * `name` модели, остальные — в `geo_alias` с `source = 'name'`.
      *
      * @param GeoModel $model
      * @param string   $entity
@@ -267,22 +252,14 @@ class TranslationInput extends Widget
             return;
         }
 
-        /*
-         * Язык колонки `name` — тот же, по которому форма решила, какие
-         * вкладки рисовать. Иначе сохранение и отрисовка расходятся:
-         * форма показывает вкладку EN, а `save()` считает `en` основным
-         * и молча выбрасывает введённое значение.
-         */
         $baseLanguage = static::dataLanguage();
 
+        /*
+         * Вкладка системного языка пишет в `name`. Пустое значение не
+         * затирает колонку: она обязательна, и её значение — ключ поиска
+         * по латинице. Очистить название вкладкой нельзя намеренно.
+         */
         if (isset($input[$baseLanguage])) {
-            /*
-             * Основной язык живёт в колонке `name`. Если его всё-таки
-             * прислали вкладкой (значение пришло из формы с другим
-             * `baseLanguage` или из старой разметки), не теряем ввод:
-             * переносим в модель. Пустое значение не затирает название —
-             * пустая вкладка основного языка означает «не трогать».
-             */
             $value = trim((string) $input[$baseLanguage]);
 
             if ($value !== '' && trim((string) $model->getAttribute('name')) !== $value) {
@@ -294,21 +271,21 @@ class TranslationInput extends Widget
         }
 
         Alias::replaceNameTranslations($entity, (int) $model->getPrimaryKey(), $input, $baseLanguage);
+
+        // список мог быть отрисован с прежними переводами в этом же
+        // запросе (редирект после сохранения) — кэш названий устарел
+        GeoModel::resetNameCache();
     }
 
     /**
-     * Текущие переводы вида «en» => «Yekaterinburg».
+     * Текущие переводы вида «ru» => «Зимбабве».
      *
-     * Основной язык сюда не входит: он в колонке `name`.
+     * Системный язык сюда не входит: он в колонке `name`.
      *
      * @return array<string, string>
      */
     protected function readTranslations()
     {
-        if ($this->entityId === null && $this->model !== null && $this->model->getPrimaryKey() !== null) {
-            $this->entityId = (int) $this->model->getPrimaryKey();
-        }
-
         if ($this->entityId === null) {
             return [];
         }
@@ -321,16 +298,11 @@ class TranslationInput extends Widget
     }
 
     /**
-     * Язык, в котором ведётся справочник.
+     * Язык системной колонки `name`.
      *
      * Берётся из [[\vyiiw\geo\Module::$dataLanguage]]. Модуля нет (виджет
-     * подключили в чужом приложении) — `ru`: в этом языке миграции
-     * заполняют страны, и это же значение по умолчанию у модуля.
-     *
-     * Важно не путать с `Yii::$app->language`: тот задаёт язык
-     * интерфейса. При `language = 'en-US'` и русском справочнике
-     * «основным» становился английский — отсюда бейдж EN у поля с
-     * текстом «Зимбабве» и пропавшая вкладка EN.
+     * подключили в чужом приложении) — `en`: колонка `name` во всём
+     * модуле считается английской.
      *
      * @return string
      */
@@ -342,22 +314,30 @@ class TranslationInput extends Widget
             return $module->dataLanguage();
         }
 
-        return 'ru';
+        return 'en';
     }
 
     /**
      * Откуда брать список языков.
      *
-     * Три источника по приоритету:
-     *  1. `urlManager->languages` — формат `kilyakus/yii2-component-urlmanager`
-     *     (может быть и списком кодов, и картой «сегмент URL» => «язык»);
-     *  2. `params['languages']` — обычный массив кодов;
-     *  3. `['en']` — чтобы виджет не остался без вкладок.
+     * Порядок источников:
+     *  1. [[\vyiiw\geo\Module::$languages]] — если задан в конфиге;
+     *  2. `urlManager->languages` — совместимо с
+     *     `kilyakus/yii2-component-urlmanager` (формат может быть и
+     *     списком кодов, и картой «сегмент URL» => «язык»);
+     *  3. `params['languages']` — обычный массив кодов;
+     *  4. `['ru', 'en']` — чтобы вкладки были всегда.
      *
      * @return string[]
      */
     public static function detectLanguages()
     {
+        $module = \vyiiw\geo\Module::instance();
+
+        if ($module !== null && is_array($module->languages) && $module->languages !== []) {
+            return $module->languages();
+        }
+
         $raw = null;
 
         $urlManager = Yii::$app->getUrlManager();
@@ -371,22 +351,21 @@ class TranslationInput extends Widget
         }
 
         if (empty($raw) || !is_array($raw)) {
-            return ['en'];
+            return ['ru', 'en'];
         }
 
         $languages = [];
 
         foreach ($raw as $key => $value) {
             // карта «сегмент URL» => «язык»: берём значение
-            $language = is_string($key) && is_string($value) ? $value : $value;
-            $language = static::normalizeLanguage($language);
+            $language = static::normalizeLanguage($value);
 
             if ($language !== '' && !in_array($language, $languages, true)) {
                 $languages[] = $language;
             }
         }
 
-        return $languages !== [] ? $languages : ['en'];
+        return $languages !== [] ? $languages : ['ru', 'en'];
     }
 
     /**

@@ -21,9 +21,11 @@ use yii\db\Migration;
  * ---------------------------------------------------------------------------
  * Что делает
  * ---------------------------------------------------------------------------
- * Вставляет 249 стран ISO 3166-1 в `geo_country` и английские названия
+ * Вставляет 249 стран ISO 3166-1 в `geo_country` и их русские названия
  * в `geo_alias` с `source = 'name'` — там же, где живут переводы из вкладок
- * админки. После миграции страна сразу ищется и по-русски, и по-английски:
+ * админки. Колонка `geo_country.name` системная и заполняется английским
+ * названием: её видят внешние интеграции и по ней идёт поиск латиницей.
+ * После миграции страна сразу ищется и по-русски, и по-английски:
  *
  * ```
  * /geo/suggest/countries?q=Россия     → Россия
@@ -83,7 +85,8 @@ class m000000_000010_seed_countries extends Migration
 
             $rows[] = [
                 'code' => $code,
-                'name' => $name,
+                // `name` — системная колонка, всегда английская
+                'name' => $nameEn,
                 'continent' => $continent,
                 'phone_code' => $phone,
                 'currency' => $currency,
@@ -96,7 +99,8 @@ class m000000_000010_seed_countries extends Migration
                 'updated_at' => $now,
             ];
 
-            $aliases[$code] = $nameEn;
+            // русское название — переводом: в `name` английское
+            $aliases[$code] = $name;
         }
 
         if ($rows === []) {
@@ -113,8 +117,8 @@ class m000000_000010_seed_countries extends Migration
             $this->db->createCommand()->batchInsert($table, array_keys($chunk[0]), $chunk)->execute();
         }
 
-        // английские названия — переводами (`source = 'name'`), а не
-        // колонкой: колонки name_en в модуле нет
+        // русские названия — переводами (`source = 'name'`); колонка
+        // `name` уже занята английским, отдельной name_ru в модуле нет
         $aliasRows = [];
 
         foreach ($this->idsByCode($table) as $code => $id) {
@@ -127,7 +131,7 @@ class m000000_000010_seed_countries extends Migration
                 'entity_id' => (int) $id,
                 'name' => $aliases[$code],
                 'name_normalized' => $this->normalize($aliases[$code]),
-                'language' => 'en',
+                'language' => 'ru',
                 'source' => 'name',
                 'created_at' => $now,
             ];

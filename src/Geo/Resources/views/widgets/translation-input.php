@@ -10,13 +10,17 @@
  */
 
 /*
- * Название с переводами: основное поле + вкладки языков.
+ * Название с переводами: один блок вкладок по языкам.
+ *
+ * Отдельного поля «Name» нет: колонка `name` системная (английская), и
+ * правится она вкладкой своего языка. Владелец модели в списках
+ * показывает перевод на язык интерфейса с откатом на `name` —
+ * см. `GeoModel::getDisplayName()`.
  *
  * @var yii\web\View $this
- * @var string $name
  * @var string $label
  * @var string $baseLanguage
- * @var bool $showBaseBadge
+ * @var string $baseName   имя поля колонки `name` в форме (`Country[name]`)
  * @var string $baseValue
  * @var string[] $languages
  * @var array<string, string> $translations
@@ -29,9 +33,8 @@
 use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
 
-$id = 'translation-base-' . substr(md5($name), 0, 8);
-$tabsId = 'translations-' . substr(md5($name), 0, 8);
-$hasTabs = $forceTabs || count($languages) > 0;
+$tabsId = 'translations-' . substr(md5($baseName), 0, 8);
+$hasTabs = $forceTabs || count($languages) > 1;
 
 $input = function (string $fieldName, string $value, array $options) use ($inputType, $inputOptions) {
     $options = array_merge(['class' => 'form-control'], $inputOptions, $options);
@@ -42,70 +45,82 @@ $input = function (string $fieldName, string $value, array $options) use ($input
 
     return Html::input('text', $fieldName, $value, $options);
 };
+
+/*
+ * Значение вкладки: язык системной колонки читает `name` модели,
+ * остальные — перевод из `geo_alias`.
+ */
+$valueOf = function (string $language) use ($baseLanguage, $baseValue, $translations) {
+    if ($language === $baseLanguage) {
+        return $baseValue;
+    }
+
+    return $translations[$language] ?? '';
+};
+
+$fieldName = function (string $language) use ($baseLanguage, $baseName) {
+    if ($language === $baseLanguage) {
+        return $baseName;
+    }
+
+    return 'translations[' . $language . ']';
+};
 ?>
 
 <div class="col-md-6 translation-input" data-translation-input>
-    <label class="form-label" for="<?= Html::encode($id) ?>">
+    <label class="form-label">
         <?= Html::encode($label) ?>
-        <?php // бейдж языка основного поля скрыт: подпись «Name [EN]» рядом с русским названием читается как ошибка ?>
-        <?php if ($showBaseBadge && $baseLanguage !== ''): ?>
-            <span class="badge text-bg-secondary ms-1"><?= Html::encode(strtoupper($baseLanguage)) ?></span>
+        <?php if (!empty($filled)): ?>
+            <span class="text-body-secondary small"><?= count($filled) ?>/<?= count($languages) ?></span>
         <?php endif; ?>
     </label>
 
-    <?php // основное название: обычная колонка `name`, а не geo_alias ?>
-    <?= $input($name, $baseValue, [
-        'id' => $id,
-        'required' => true,
-    ]) ?>
-
-    <?php if ($hasTabs): ?>
-        <div class="mt-2">
-            <div class="text-body-secondary small mb-1">
-                <?= Yii::t('geo', 'Name in other languages') ?>
-                <?php if (!empty($filled)): ?>
-                    <span class="badge text-bg-light border ms-1"><?= count($filled) ?></span>
-                <?php endif; ?>
-            </div>
-
-            <ul class="nav nav-tabs" role="tablist">
-                <?php foreach ($languages as $index => $language): ?>
-                    <?php $hasValue = isset($translations[$language]) && $translations[$language] !== ''; ?>
-                    <li class="nav-item" role="presentation">
-                        <button
-                            class="nav-link<?= $index === 0 ? ' active' : '' ?>"
-                            id="<?= Html::encode($tabsId . '-tab-' . $language) ?>"
-                            data-bs-toggle="tab"
-                            data-bs-target="#<?= Html::encode($tabsId . '-pane-' . $language) ?>"
-                            type="button"
-                            role="tab"
-                            aria-controls="<?= Html::encode($tabsId . '-pane-' . $language) ?>"
-                            aria-selected="<?= $index === 0 ? 'true' : 'false' ?>"
-                        >
-                            <?= Html::encode(strtoupper($language)) ?>
-                            <?php if ($hasValue): ?>
-                                <i class="bi bi-check2 text-success" title="<?= Html::encode(Yii::t('geo', 'Filled')) ?>"></i>
-                            <?php endif; ?>
-                        </button>
-                    </li>
-                <?php endforeach; ?>
-            </ul>
-
-            <div class="tab-content border border-top-0 rounded-bottom p-2">
-                <?php foreach ($languages as $index => $language): ?>
-                    <div
-                        class="tab-pane fade<?= $index === 0 ? ' show active' : '' ?>"
-                        id="<?= Html::encode($tabsId . '-pane-' . $language) ?>"
-                        role="tabpanel"
-                        aria-labelledby="<?= Html::encode($tabsId . '-tab-' . $language) ?>"
+    <?php if (!$hasTabs): ?>
+        <?php // один язык: без вкладок, обычное поле ?>
+        <?= $input($fieldName($languages[0]), $valueOf($languages[0]), [
+            'id' => $tabsId . '-input-' . $languages[0],
+            'required' => $languages[0] === $baseLanguage,
+        ]) ?>
+    <?php else: ?>
+        <ul class="nav nav-tabs" role="tablist">
+            <?php foreach ($languages as $index => $language): ?>
+                <?php $hasValue = trim($valueOf($language)) !== ''; ?>
+                <li class="nav-item" role="presentation">
+                    <button
+                        class="nav-link<?= $index === 0 ? ' active' : '' ?>"
+                        id="<?= Html::encode($tabsId . '-tab-' . $language) ?>"
+                        data-bs-toggle="tab"
+                        data-bs-target="#<?= Html::encode($tabsId . '-pane-' . $language) ?>"
+                        type="button"
+                        role="tab"
+                        aria-controls="<?= Html::encode($tabsId . '-pane-' . $language) ?>"
+                        aria-selected="<?= $index === 0 ? 'true' : 'false' ?>"
                     >
-                        <?= $input('translations[' . $language . ']', $translations[$language] ?? '', [
-                            'id' => $tabsId . '-input-' . $language,
-                            'placeholder' => TranslationInput::languageLabel($language),
-                        ]) ?>
-                    </div>
-                <?php endforeach; ?>
-            </div>
+                        <?= Html::encode(strtoupper($language)) ?>
+                        <span class="visually-hidden"><?= Html::encode(TranslationInput::languageLabel($language)) ?></span>
+                        <?php if ($hasValue): ?>
+                            <i class="bi bi-check2 text-success" title="<?= Html::encode(Yii::t('geo', 'Filled')) ?>"></i>
+                        <?php endif; ?>
+                    </button>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+
+        <div class="tab-content border border-top-0 rounded-bottom p-2">
+            <?php foreach ($languages as $index => $language): ?>
+                <div
+                    class="tab-pane fade<?= $index === 0 ? ' show active' : '' ?>"
+                    id="<?= Html::encode($tabsId . '-pane-' . $language) ?>"
+                    role="tabpanel"
+                    aria-labelledby="<?= Html::encode($tabsId . '-tab-' . $language) ?>"
+                >
+                    <?= $input($fieldName($language), $valueOf($language), [
+                        'id' => $tabsId . '-input-' . $language,
+                        'placeholder' => TranslationInput::languageLabel($language),
+                        'required' => $language === $baseLanguage,
+                    ]) ?>
+                </div>
+            <?php endforeach; ?>
         </div>
     <?php endif; ?>
 </div>

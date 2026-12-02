@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Query;
 
+use vyiiw\geo\Model\Alias as Aliases;
 use vyiiw\geo\Helper\Transliterator;
 /**
  * Запрос по улицам.
@@ -39,6 +40,9 @@ class StreetQuery extends GeoQuery
         $or = [
             'or',
             ['like', 'name', $term],
+            // перевод на любой язык: русское название живёт в geo_alias,
+            // а не в системной колонке `name`
+            $this->translatedNameCondition($term, Aliases::ENTITY_STREET),
         ];
 
         // «Yekaterinburg», «Alexandr», «Shcholkovo» — другие привычные

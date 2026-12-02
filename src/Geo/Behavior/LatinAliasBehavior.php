@@ -79,23 +79,23 @@ class LatinAliasBehavior extends Behavior
                 return;
             }
 
-            $names = [];
-
-            // русское название в латинице — то, что человек наберёт
-            // в английской раскладке: «Nizhnevartovsk»
+            /*
+             * В норме `name` — уже английское название, и транслит не
+             * нужен. Он остаётся страховкой для записей, где в `name`
+             * лежит не латиница: справочник, заведённый до перехода на
+             * английскую системную колонку, или запись, пришедшую из
+             * старой базы.
+             *
+             * Язык у транслита не проставляем: `language = 'en'` в
+             * `geo_alias` означает перевод на английский, а транслит —
+             * это синоним, а не перевод.
+             */
             if (!Transliterator::isLatin($name)) {
-                $latin = Transliterator::toLatin($name);
+                $latin = trim(Transliterator::toLatin($name));
 
-                // перевод названия уже есть — транслит только шумит:
-                // «Yekaterinburg» переведён вручную, а «ekaterinburg»
-                // рядом с ним в поиске ничего не добавляет
-                if (!isset(Alias::nameTranslations($this->entity, (int) $owner->id)['en'])) {
-                    $names[] = $latin;
+                if ($latin !== '' && $latin !== $name) {
+                    Alias::sync($this->entity, (int) $owner->id, [$latin], null, Alias::SOURCE_AUTO);
                 }
-            }
-
-            if ($names !== []) {
-                Alias::sync($this->entity, (int) $owner->id, array_unique($names), 'en', Alias::SOURCE_AUTO);
             }
         } catch (\Throwable $e) {
             Yii::warning($e->getMessage(), __METHOD__);

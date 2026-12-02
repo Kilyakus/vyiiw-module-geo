@@ -229,12 +229,26 @@ abstract class GeoModel extends ActiveRecord
     }
 
     /**
-     * Название для показа.
+     * Кэш переводов названий текущего запроса.
      *
-     * Колонки `name_en` больше нет: английское название — это перевод
-     * (`geo_alias.source = 'name'`, язык `en`), а поле формы — вкладка
-     * языка. Показывать перевод в списках вместо основного названия
-     * неправильно: админка ведётся на языке администратора.
+     * Ключ — `entity:id`, значение — карта «язык => перевод». Заполняется
+     * пачкой через [[preloadNames()]] и поштучно из [[translatedName()]].
+     * Без кэша список из 50 городов делал бы 50 запросов к `geo_alias`.
+     *
+     * @var array<string, array<string, string>>
+     */
+    private static $_nameCache = [];
+
+    /**
+     * Название для показа: перевод на язык интерфейса, иначе английское
+     * из `name`.
+     *
+     * Колонка `name` системная и всегда английская, поэтому показывать её
+     * напрямую в русской админке — значит отдать администратору «Zimbabwe»
+     * там, где он ждёт «Зимбабве». Порядок:
+     *
+     *  1. перевод на `Yii::$app->language` (`geo_alias.source = 'name'`);
+     *  2. `name` — английское название, оно есть всегда.
      *
      * В оригинале каждый класс имел свой `getName()` с `Json::decode($data)`
      * и падал, если `data` пустой или не JSON.
@@ -243,7 +257,125 @@ abstract class GeoModel extends ActiveRecord
      */
     public function getDisplayName()
     {
-        return trim((string) $this->getAttribute('name'));
+        $name = trim((string) $this->getAttribute('name'));
+
+        $entity = static::aliasEntity();
+
+        if ($entity === null || $this->getPrimaryKey() === null) {
+            return $name;
+        }
+
+        $translated = $this->translatedName($entity, $name);
+
+        return $translated !== '' ? $translated : $name;
+    }
+
+    /**
+     * Перевод названия на язык интерфейса.
+     *
+     * @param string $entity
+     * @param string $fallback значение, если перевода нет
+     *
+     * @return string
+     */
+    protected function translatedName($entity, $fallback = '')
+    {
+        $language = static::displayLanguage();
+
+        // английский — это и есть колонка `name`, перевод не нужен
+        if ($language === 'en') {
+            return $fallback;
+        }
+
+        $id = (int) $this->getPrimaryKey();
+        $key = $entity . ':' . $id;
+
+        if (!isset(self::$_nameCache[$key])) {
+            self::preloadNames($entity, [$id]);
+        }
+
+        return trim((string) (self::$_nameCache[$key][$language] ?? $fallback));
+    }
+
+    /**
+     * Язык, на котором показывать названия в списках.
+     *
+     * `Yii::$app->language` — язык интерфейса: админка на русском должна
+     * показывать «Зимбабве», а не «Zimbabwe». Короткий код: `ru-RU` → `ru`.
+     *
+     * @return string
+     */
+    public static function displayLanguage()
+    {
+        $language = strtolower(trim((string) Yii::$app->language));
+
+        if ($language === '') {
+            return 'en';
+        }
+
+        $short = preg_split('/[-_]/', $language)[0];
+
+        return $short !== '' ? $short : 'en';
+    }
+
+    /**
+     * Загрузить переводы названий пачкой.
+     *
+     * Один запрос на список вместо запроса на строку — списки в админке
+     * бывают по 50 записей.
+     *
+     * @param string $entity
+     * @param int[]  $ids
+     *
+     * @return void
+     */
+    public static function preloadNames($entity, array $ids)
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+
+        // уже загруженные не перезапрашиваем
+        $ids = array_values(array_filter($ids, function ($id) use ($entity) {
+            return $id > 0 && !isset(self::$_nameCache[$entity . ':' . $id]);
+        }));
+
+        if ($ids === []) {
+            return;
+        }
+
+        $rows = Alias::find()
+            ->select(['entity_id', 'language', 'name'])
+            ->andWhere(['entity' => $entity, 'entity_id' => $ids, 'source' => Alias::SOURCE_NAME])
+            ->asArray()
+            ->all();
+
+        // помечаем пустыми: «перевода нет» — тоже знание, иначе каждая
+        // строка списка ходила бы в базу повторно
+        foreach ($ids as $id) {
+            self::$_nameCache[$entity . ':' . $id] = [];
+        }
+
+        foreach ($rows as $row) {
+            $language = strtolower((string) $row['language']);
+
+            if ($language === '') {
+                continue;
+            }
+
+            self::$_nameCache[$entity . ':' . (int) $row['entity_id']][$language] = (string) $row['name'];
+        }
+    }
+
+    /**
+     * Сбросить кэш переводов.
+     *
+     * Нужен после записи новых переводов: иначе форма, сохранённая в том
+     * же запросе, показала бы старые значения.
+     *
+     * @return void
+     */
+    public static function resetNameCache()
+    {
+        self::$_nameCache = [];
     }
 
     /**
@@ -266,13 +398,16 @@ abstract class GeoModel extends ActiveRecord
     }
 
     /**
-     * Slug из названия — для URL вида /geo/city/ekaterinburg.
+     * Slug из системного названия — для URL вида /geo/city/yekaterinburg.
+     *
+     * Берём `name` (английское), а не `getDisplayName()`: адрес страницы
+     * не должен меняться от того, на каком языке открыли админку.
      *
      * @return string
      */
     public function getSlug()
     {
-        return Inflector::slug($this->getDisplayName());
+        return Inflector::slug((string) $this->getAttribute('name'));
     }
 
     /**

@@ -53,11 +53,49 @@ trait CrudTrait
     {
         $searchClass = $this->searchClass();
         $search = new $searchClass();
+        $dataProvider = $search->search(Yii::$app->request->queryParams);
+
+        // Списки показывают перевод на язык интерфейса с откатом на `name`.
+        // Загружаем переводы одной пачкой: иначе каждая строка таблицы
+        // делала бы свой запрос к `geo_alias`.
+        $this->preloadDisplayNames($dataProvider);
 
         return $this->render('index', [
             'searchModel' => $search,
-            'dataProvider' => $search->search(Yii::$app->request->queryParams),
+            'dataProvider' => $dataProvider,
         ]);
+    }
+
+    /**
+     * Подгрузить переводы названий для страницы списка.
+     *
+     * @param \yii\data\ActiveDataProvider $dataProvider
+     *
+     * @return void
+     */
+    protected function preloadDisplayNames($dataProvider)
+    {
+        $models = $dataProvider->getModels();
+
+        if ($models === []) {
+            return;
+        }
+
+        $entity = $models[0]::aliasEntity();
+
+        if ($entity === null) {
+            return;
+        }
+
+        $ids = [];
+
+        foreach ($models as $model) {
+            if ($model->getPrimaryKey() !== null) {
+                $ids[] = (int) $model->getPrimaryKey();
+            }
+        }
+
+        \vyiiw\geo\Model\GeoModel::preloadNames($entity, $ids);
     }
 
     /**

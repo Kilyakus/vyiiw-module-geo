@@ -36,6 +36,41 @@ class GeoQuery extends ActiveQuery
     }
 
     /**
+     * Условие «название на любом языке похоже на запрос».
+     *
+     * Колонка `name` системная и английская; русское название живёт
+     * переводом в `geo_alias`. Без этого условия запрос «Зимбабве»
+     * перестал бы находить страну: в `name` у неё `Zimbabwe`.
+     *
+     * Возвращает готовое условие для вставки в `or`-цепочку:
+     *
+     *     $or[] = $query->translatedNameCondition($term, 'country');
+     *
+     * @param string $term
+     * @param string $entity сущность `geo_alias` (`country`, `city`, …)
+     *
+     * @return array
+     */
+    public function translatedNameCondition($term, $entity)
+    {
+        $term = trim((string) $term);
+
+        if ($term === '') {
+            return ['1=0'];
+        }
+
+        $aliasTable = \vyiiw\geo\Model\Alias::tableName();
+
+        $sub = (new \yii\db\Query())
+            ->select('entity_id')
+            ->from($aliasTable)
+            ->where(['entity' => $entity, 'source' => \vyiiw\geo\Model\Alias::SOURCE_NAME])
+            ->andWhere(['like', 'name', $term]);
+
+        return ['id' => $sub];
+    }
+
+    /**
      * Поиск по названию.
      *
      * @param string $name
@@ -51,7 +86,17 @@ class GeoQuery extends ActiveQuery
             return $this->andWhere('1=0');
         }
 
-        return $this->andWhere(['like', 'name', $name]);
+        $entity = $this->modelClass::aliasEntity();
+
+        if ($entity === null) {
+            return $this->andWhere(['like', 'name', $name]);
+        }
+
+        return $this->andWhere([
+            'or',
+            ['like', 'name', $name],
+            $this->translatedNameCondition($name, $entity),
+        ]);
     }
 
     /**

@@ -36,8 +36,8 @@ use yii\db\Migration;
  * - Страны, которых нет в каталоге (заведены руками), остаются как есть.
  * - `is_active` и `sort_order` не меняются: это решения администратора, а не
  *   данные каталога.
- * - Синонимы (`source` ≠ `'name'`) не трогаются. Английское название с
- *   `source = 'name'` обновляется.
+ * - Синонимы (`source` ≠ `'name'`) не трогаются. Русское название с
+ *   `source = 'name'` обновляется; английское лежит в колонке `name`.
  *
  * ---------------------------------------------------------------------------
  * Откат
@@ -88,9 +88,10 @@ class m000000_000011_refresh_countries extends Migration
 
             $id = $byCode[$code];
 
-            if ($oldNames[$id] !== $name) {
+            // `name` — системная колонка, всегда английская
+            if ($oldNames[$id] !== $nameEn) {
                 $this->db->createCommand()->update($table, [
-                    'name' => $name,
+                    'name' => $nameEn,
                     'continent' => $continent,
                     'phone_code' => $phone,
                     'currency' => $currency,
@@ -102,24 +103,24 @@ class m000000_000011_refresh_countries extends Migration
                 $updated++;
             }
 
-            // английское название: обновляем, если оно разошлось с каталогом
+            // русское название — переводом (`language = 'ru'`), как и в 000010
             $exists = (new \yii\db\Query())
                 ->from($aliasTable)
-                ->where(['entity' => 'country', 'entity_id' => $id, 'source' => 'name'])
+                ->where(['entity' => 'country', 'entity_id' => $id, 'source' => 'name', 'language' => 'ru'])
                 ->exists($this->db);
 
             if ($exists) {
                 $this->db->createCommand()->update($aliasTable, [
-                    'name' => $nameEn,
-                    'name_normalized' => $this->normalize($nameEn),
-                ], ['entity' => 'country', 'entity_id' => $id, 'source' => 'name'])->execute();
+                    'name' => $name,
+                    'name_normalized' => $this->normalize($name),
+                ], ['entity' => 'country', 'entity_id' => $id, 'source' => 'name', 'language' => 'ru'])->execute();
             } else {
                 $this->db->createCommand()->insert($aliasTable, [
                     'entity' => 'country',
                     'entity_id' => $id,
-                    'name' => $nameEn,
-                    'name_normalized' => $this->normalize($nameEn),
-                    'language' => 'en',
+                    'name' => $name,
+                    'name_normalized' => $this->normalize($name),
+                    'language' => 'ru',
                     'source' => 'name',
                     'created_at' => $now,
                 ])->execute();
@@ -129,7 +130,7 @@ class m000000_000011_refresh_countries extends Migration
         }
 
         if (PHP_SAPI === 'cli') {
-            echo sprintf("  обновлено стран: %d, английских названий: %d\n", $updated, $aliases);
+            echo sprintf("  обновлено стран: %d, русских названий: %d\n", $updated, $aliases);
         }
 
         return true;
