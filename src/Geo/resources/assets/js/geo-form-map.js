@@ -537,13 +537,28 @@
          */
         var bodyRadius = bodyHeight / 2;
 
+        /*
+         * Стартовое состояние — круг 34×34 без перехода.
+         *
+         * `is-open` здесь НЕ включается: направление роста (`is-above`)
+         * мы ещё не знаем, а оно меняет вертикальную привязку фигуры
+         * (`bottom: 8px` вместо `top: 0`). Если включить `is-open`
+         * раньше и дать браузеру отрисовать кадр, фигура сначала
+         * окажется прижатой низом к острию при высоте 34 px — шапка
+         * с флагом съедет вниз на 8 px, — и только следующим кадром
+         * поедет наверх к конечной высоте. Это и было «подпрыгивание»
+         * иконки с заголовком: +19 px в первом кадре.
+         *
+         * Порядок поэтому такой: замер → решение о направлении →
+         * ОДИН кадр, где класс, ширина, высота и радиус ставятся
+         * вместе, и только потом браузер рисует.
+         */
         if (face) {
+            face.style.transition = 'none';
             face.style.width = bodyHeight + 'px';
             face.style.height = bodyHeight + 'px';
             face.style.borderRadius = bodyRadius + 'px';
         }
-
-        pin.classList.add('is-open');
 
         if (toggle) {
             toggle.setAttribute('aria-expanded', 'true');
@@ -649,7 +664,21 @@
          * прочитался бы в промежуточном состоянии.
          */
         var fullHeight = 0;
+        var fullHeightUp = 0;
 
+        /*
+         * Два замера, а не один.
+         *
+         * В режиме «вверх» раскладка внутри фигуры другая: `padding`
+         * карточки переезжает с верхней кромки на нижнюю (10 сверху,
+         * 9 снизу вместо 10 сверху, 0 снизу), поэтому высота отличается
+         * на 8 px. Если мерить только «вниз» и решать по ней, фигура
+         * при росте вверх окажется на 8 px ниже, чем нужно, и уедет за
+         * кромку на эту разницу — на Кипре это было 90 px вместо 82.
+         *
+         * Так что мерим обе раскладки: сначала с `is-above`, потом без
+         * него (или наоборот), и решаем по каждой своей.
+         */
         if (face) {
             /*
              * Замер делаем мгновенно, выключив переход только на этот
@@ -658,13 +687,36 @@
              */
             face.style.transition = 'none';
 
-            /* конечная ширина и `auto` — тот вид, в каком фигура останется */
+            /*
+             * `is-open` нужен на время замера: он переводит фигуру из
+             * `height: 34px` в `height: auto`, а также включает белый
+             * фон и показывает содержимое. Без него `scrollHeight`
+             * читался как 44 px — это высота шапки, но не карточки.
+             *
+             * Класс ставим и снимаем ЗДЕСЬ, до перехода; наружу он
+             * выйдет ниже, вместе с конечными числами.
+             */
+            pin.classList.add('is-open');
+
+            /* ---- проход 1: раскладка «вниз» ---- */
+            pin.classList.remove('is-above');
             face.style.width = Math.ceil(bodyWidth) + 'px';
             face.style.height = 'auto';
-
             fullHeight = face.scrollHeight;
 
-            /* назад к кругу, всё ещё без перехода */
+            /* ---- проход 2: раскладка «вверх» ---- */
+            pin.classList.add('is-above');
+            face.style.height = 'auto';
+            fullHeightUp = face.scrollHeight;
+
+            /*
+             * Оставляем «вниз» как рабочее состояние: окончательное
+             * решение всё равно принимается ниже, по обеим высотам.
+             * `is-open` снимаем — он вернётся в одном кадре с конечными
+             * числами, чтобы не было промежуточной отрисовки.
+             */
+            pin.classList.remove('is-above');
+            pin.classList.remove('is-open');
             face.style.width = bodyHeight + 'px';
             face.style.height = bodyHeight + 'px';
 
@@ -673,6 +725,16 @@
 
         if (!fullHeight) {
             fullHeight = bodyHeight + this.estimateCardHeight(card);
+        }
+
+        if (!fullHeightUp) {
+            /*
+             * Разница раскладок — 8 px: в «вверх» у карточки нижний
+             * отступ 9 px вместо верхнего 10 px у шапки. Это ровно та
+             * величина, на которую низ фигуры отстоит от острия
+             * (`bottom: 8px`).
+             */
+            fullHeightUp = fullHeight + 8;
         }
 
         /*
@@ -722,7 +784,12 @@
         var clipDown = Math.max(0, 6 - bodyTop) +
             Math.max(0, bodyTop + fullHeight - (mapHeight - 6));
 
-        var upTop = bodyTop + bodyHeight - fullHeight;
+        /*
+         * «Вверх» считается по своей высоте: раскладка в этом режиме
+         * другая, и низ фигуры отстоит от `bodyTop` на `bodyHeight`,
+         * а верх — на `fullHeightUp` выше.
+         */
+        var upTop = bodyTop + bodyHeight - fullHeightUp;
         var clipUp = Math.max(0, 6 - upTop) +
             Math.max(0, (bodyTop + bodyHeight) - (mapHeight - 6));
 
@@ -772,12 +839,19 @@
              * как текущее состояние. Только после этого ставим конечные
              * числа — иначе он склеит оба изменения в одно и фигура
              * возникнет сразу раскрытой, без раздувания.
+             *
+             * `is-open` включаем ЗДЕСЬ же, до конечных чисел и в одном
+             * с ними кадре — не раньше. Тогда `is-above` (если он нужен)
+             * действует уже в момент, когда высота уходит с 34 к полной:
+             * фигура растёт вверх от острия, а не прыгает на 8 px вниз
+             * и потом вверх.
              */
             face.style.transition = '';
+            pin.classList.add('is-open');
             void face.offsetHeight;
 
             face.style.width = Math.ceil(bodyWidth) + 'px';
-            face.style.height = Math.ceil(fullHeight) + 'px';
+            face.style.height = Math.ceil(liftUp ? fullHeightUp : fullHeight) + 'px';
             /*
              * Конечное скругление: три угла — 10 px, а угол с флагом
              * остаётся радиусом круга (17 px).
