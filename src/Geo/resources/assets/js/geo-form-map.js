@@ -425,6 +425,54 @@
      *
      * @param {Element} pin
      */
+    /**
+     * Скругление углов фигуры с учётом того, где стоит флаг.
+     *
+     * Флаг — это угол, из которого метка выросла. Он должен остаться
+     * тем же кругом, что и был: ни при раскрытии, ни при закрытии его
+     * форма не меняется. Три остальных угла скругляются до радиуса
+     * карточки (10 px).
+     *
+     * Угол флага зависит от режима:
+     *
+     *   обычный         — левый верхний;
+     *   влево           — правый верхний (фигура прижата справа);
+     *   вверх           — левый нижний (шапка ушла под содержимое);
+     *   вверх и влево   — правый нижний.
+     *
+     * Возвращает CSS-строку из четырёх значений в порядке
+     * `top-left top-right bottom-right bottom-left`.
+     *
+     * @param {number} bodyRadius радиус свёрнутого круга (17 px)
+     * @param {number} cardRadius радиус карточки (10 px)
+     * @param {boolean} flip      растёт влево
+     * @param {boolean} above     растёт вверх
+     * @return {string}
+     */
+    FormMap.prototype.faceCorners = function (bodyRadius, cardRadius, flip, above) {
+        var body = bodyRadius + 'px';
+        var card = cardRadius + 'px';
+
+        var tl = card;
+        var tr = card;
+        var br = card;
+        var bl = card;
+
+        if (above) {
+            if (flip) {
+                br = body;
+            } else {
+                bl = body;
+            }
+        } else if (flip) {
+            tr = body;
+        } else {
+            tl = body;
+        }
+
+        return tl + ' ' + tr + ' ' + br + ' ' + bl;
+    };
+
     FormMap.prototype.openCard = function (pin) {
         var card = pin.querySelector('[data-role="geo-map-pin-card"]');
 
@@ -459,10 +507,25 @@
         pin.style.height = '';
         card.hidden = false;
 
+        /*
+         * Радиус — в ПИКСЕЛЯХ, а не в процентах.
+         *
+         * `border-radius: 50%` на растущей коробке — не постоянная
+         * величина, а половина меньшей стороны. Пока фигура росла с
+         * 34 до 207, радиус раздувался до 103 px, и угол с флагом
+         * превращался в дугу, срезавшую флаг и левый край содержимого.
+         * Ровно это видно на скриншоте: «уголок меняет форму».
+         *
+         * `bodyHeight / 2` = 17 px — тот же визуальный круг, но
+         * постоянное число, и переход .2s интерполирует его честно:
+         * 17 → 10 px за всю анимацию.
+         */
+        var bodyRadius = bodyHeight / 2;
+
         if (face) {
             face.style.width = bodyHeight + 'px';
             face.style.height = bodyHeight + 'px';
-            face.style.borderRadius = '50%';
+            face.style.borderRadius = bodyRadius + 'px';
         }
 
         pin.classList.add('is-open');
@@ -700,8 +763,17 @@
 
             face.style.width = Math.ceil(bodyWidth) + 'px';
             face.style.height = Math.ceil(fullHeight) + 'px';
-            /* 10px — конечное скругление карточки, тоже через переход */
-            face.style.borderRadius = '10px';
+            /*
+             * Конечное скругление: три угла — 10 px, а угол с флагом
+             * остаётся радиусом круга (17 px).
+             *
+             * Это прямо просил пользователь: «пусть уголок с
+             * противоположной стороны не меняет форму до полного
+             * открытия». Какой именно угол — зависит от режима
+             * (обычный / влево / вверх / вверх+влево), поэтому его
+             * выбирает `faceCorners`.
+             */
+            face.style.borderRadius = this.faceCorners(bodyRadius, 10, flip, liftUp);
 
             /*
              * Ширину снимаем после перехода: оставлять её инлайном
@@ -1011,6 +1083,9 @@
          */
         pin.classList.add('is-closing');
 
+        var flip = pin.classList.contains('is-flipped');
+        var above = pin.classList.contains('is-above');
+
         var from = face.offsetHeight;
         face.style.height = from + 'px';
         void face.offsetHeight;
@@ -1025,7 +1100,13 @@
 
         face.style.width = to + 'px';
         face.style.height = to + 'px';
-        face.style.borderRadius = '50%';
+        /*
+         * Сжимаемся обратно в круг. Угол флага и здесь остаётся тем же,
+         * каким был: `faceCorners` с обоими радиусами, равными половине
+         * стороны, даёт четыре одинаковых значения — то есть круг, у
+         * которого ни один угол не «дёргается» отдельно.
+         */
+        face.style.borderRadius = this.faceCorners(to / 2, to / 2, flip, above);
 
         var restoreTimer = setTimeout(restore, 190);
 
