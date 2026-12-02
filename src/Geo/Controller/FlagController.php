@@ -68,7 +68,12 @@ class FlagController extends Controller
     public function actionRender($code = null)
     {
         $code = $code !== null ? $code : Yii::$app->request->get('code');
-        $svg = Flag::svg($code);
+
+        // набор: горизонтальный (по умолчанию) или квадратный
+        $shape = (string) Yii::$app->request->get('shape', Flag::SHAPE_WIDE);
+        $shape = $shape === Flag::SHAPE_SQUARE ? Flag::SHAPE_SQUARE : Flag::SHAPE_WIDE;
+
+        $svg = Flag::svg($code, $shape);
 
         if ($svg === null) {
             throw new NotFoundHttpException(Yii::t('geo', 'Unknown country code.'));
@@ -78,9 +83,16 @@ class FlagController extends Controller
         $response->format = Response::FORMAT_RAW;
         $response->headers->set('Content-Type', 'image/svg+xml; charset=UTF-8');
 
-        // имя файла = код страны: содержимое меняется только вместе с
-        // версией пакета, поэтому агрессивный кеш безопасен
-        $response->headers->set('Cache-Control', 'public, max-age=2592000, immutable');
+        /*
+         * Кеш на месяц, но не immutable для квадратного набора: URL
+         * `/geo/flag/render?code=ru` одинаков для обоих наборов, и без
+         * `Vary` браузер мог бы отдать горизонтальный флаг на запрос
+         * квадратного. `Vary: …` по query тут не работает (кеши
+         * смотрят на путь), поэтому адрес квадратного флага отличается
+         * параметром `shape`, а ETag разводит версии.
+         */
+        $response->headers->set('Cache-Control', 'public, max-age=2592000');
+        $response->headers->set('ETag', '"' . substr(md5($svg), 0, 16) . '"');
         $response->data = $svg;
 
         return $response;

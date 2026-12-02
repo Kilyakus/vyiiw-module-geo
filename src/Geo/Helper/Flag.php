@@ -14,10 +14,30 @@ namespace vyiiw\geo\Helper;
 /**
  * SVG-флаги стран.
  *
- * В поставке лежит 249 файлов `resources/flags/{code}.svg` — по одному на
- * каждую страну из [[\vyiiw\geo\Data\Countries]]. Имя файла совпадает с
- * ISO-кодом в нижнем регистре, отдельной колонки в базе не нужно: флаг
- * всегда определяется по `geo_country.code`.
+ * В поставке два набора, по 249 файлов каждый:
+ *
+ * | Набор | Каталог | Формат | Где |
+ * |---|---|---|---|
+ * | горизонтальный | `resources/flags/` | 4:3 | списки, карточки, формы |
+ * | квадратный | `resources/flags-square/` | 1:1 | круглые метки на карте |
+ *
+ * ---------------------------------------------------------------------------
+ * Зачем два набора
+ * ---------------------------------------------------------------------------
+ * Круглая метка с флагом требует флага 1:1. Если взять горизонтальный
+ * 4:3 и обрезать его в круг (`object-fit: cover`), у России срежется
+ * белая полоса и останется треть флага, у Японии круг съест края белого
+ * поля, а у США и Великобритании центр узора уедет — флаги в метках
+ * выглядят по-разному смещёнными.
+ *
+ * Оба набора — из `lipis/flag-icons` (MIT): там 4x3 — исходный вид
+ * флага, 1x1 — та же страна, перерисованная композицией под квадрат, а
+ * не растянутая. Растягивать 4:3 в 1:1 нельзя: гербы и кресты
+ * превращаются в овалы.
+ *
+ * Имя файла в обоих наборах совпадает с ISO-кодом в нижнем регистре,
+ * отдельной колонки в базе не нужно: флаг определяется по
+ * `geo_country.code`.
  *
  * ---------------------------------------------------------------------------
  * Два способа отрисовать
@@ -67,14 +87,57 @@ final class Flag
     /** @var array<string, string> кеш содержимого файлов на процесс */
     private static $cache = [];
 
+    /** @var string горизонтальный флаг, 4:3 */
+    public const SHAPE_WIDE = 'wide';
+
+    /** @var string квадратный флаг, 1:1 */
+    public const SHAPE_SQUARE = 'square';
+
     /**
-     * Путь к каталогу флагов.
+     * Каталоги наборов.
+     *
+     * @var array<string, string>
+     */
+    private const DIRS = [
+        self::SHAPE_WIDE => '/resources/flags',
+        self::SHAPE_SQUARE => '/resources/flags-square',
+    ];
+
+    /**
+     * Путь к каталогу флагов нужного набора.
+     *
+     * @param string $shape [[SHAPE_WIDE]] или [[SHAPE_SQUARE]]
      *
      * @return string
      */
-    public static function path()
+    public static function path($shape = self::SHAPE_WIDE)
     {
-        return dirname(__DIR__) . '/resources/flags';
+        return dirname(__DIR__) . (self::DIRS[$shape] ?? self::DIRS[self::SHAPE_WIDE]);
+    }
+
+    /**
+     * Все ли коды имеют файл в наборе.
+     *
+     * Нужно тестам и миграции: наборы независимы, и один может обновиться
+     * без другого. Если в квадратном наборе кода нет, метка на карте
+     * возьмёт горизонтальный флаг и покажет его в круге — хуже, но не
+     * пусто.
+     *
+     * @param string $shape
+     *
+     * @return string[] коды без файла
+     */
+    public static function missing($shape = self::SHAPE_WIDE)
+    {
+        $missing = [];
+
+        foreach (\vyiiw\geo\Data\Countries::all() as $code => $row) {
+            if (!self::exists($code, $shape)) {
+                $missing[] = $code;
+            }
+        }
+
+        return $missing;
     }
 
     /**
@@ -84,9 +147,9 @@ final class Flag
      *
      * @return bool
      */
-    public static function exists($code)
+    public static function exists($code, $shape = self::SHAPE_WIDE)
     {
-        return self::file($code) !== null;
+        return self::file($code, $shape) !== null;
     }
 
     /**
@@ -96,9 +159,9 @@ final class Flag
      *
      * @return string|null null — файла нет
      */
-    public static function svg($code)
+    public static function svg($code, $shape = self::SHAPE_WIDE)
     {
-        $file = self::file($code);
+        $file = self::file($code, $shape);
 
         if ($file === null) {
             return null;
@@ -126,8 +189,15 @@ final class Flag
     public static function html($code, array $options = [])
     {
         $class = $options['class'] ?? 'geo-flag';
-        $width = (int) ($options['width'] ?? 24);
-        $height = (int) ($options['height'] ?? 18);
+        $shape = $options['shape'] ?? self::SHAPE_WIDE;
+
+        // размеры по умолчанию — под формат набора: у квадратного
+        // ширина и высота равны, иначе флаг поедет по пропорциям
+        $default = $shape === self::SHAPE_SQUARE ? 20 : 24;
+        $defaultHeight = $shape === self::SHAPE_SQUARE ? 20 : 18;
+
+        $width = (int) ($options['width'] ?? $default);
+        $height = (int) ($options['height'] ?? $defaultHeight);
         $title = $options['title'] ?? ($options['alt'] ?? null);
 
         $inline = $options['inline'] ?? null;
@@ -137,7 +207,7 @@ final class Flag
             $inline = $total <= self::INLINE_LIMIT;
         }
 
-        $svg = self::svg($code);
+        $svg = self::svg($code, $shape);
 
         if ($svg === null) {
             // страна без флага (или код пустой): рисуем нейтральную заглушку,
@@ -153,7 +223,7 @@ final class Flag
             return self::inlineSvg($svg, $class, $width, $height, $title);
         }
 
-        return \yii\helpers\Html::img(self::url($code), [
+        return \yii\helpers\Html::img(self::url($code, $shape), [
             'class' => $class,
             'width' => $width,
             'height' => $height,
@@ -175,13 +245,21 @@ final class Flag
      *
      * @return string пустая строка, если флага нет
      */
-    public static function url($code)
+    public static function url($code, $shape = self::SHAPE_WIDE)
     {
-        if (self::file($code) === null) {
+        if (self::file($code, $shape) === null) {
             return '';
         }
 
-        return \yii\helpers\Url::to(['/geo/flag/render', 'code' => strtolower((string) $code)]);
+        $route = ['/geo/flag/render', 'code' => strtolower((string) $code)];
+
+        // квадратный набор — отдельный параметр: без него браузерный и
+        // серверный кеш считали бы это тем же файлом, что горизонтальный
+        if ($shape === self::SHAPE_SQUARE) {
+            $route['shape'] = self::SHAPE_SQUARE;
+        }
+
+        return \yii\helpers\Url::to($route);
     }
 
     /**
@@ -223,7 +301,7 @@ final class Flag
      *
      * @return string|null
      */
-    protected static function file($code)
+    protected static function file($code, $shape = self::SHAPE_WIDE)
     {
         $code = strtolower(trim((string) $code));
 
@@ -233,8 +311,18 @@ final class Flag
             return null;
         }
 
-        $file = self::path() . '/' . $code . '.svg';
+        $file = self::path($shape) . '/' . $code . '.svg';
 
-        return is_file($file) ? $file : null;
+        if (is_file($file)) {
+            return $file;
+        }
+
+        // в квадратном наборе кода может не быть (набор обновляют
+        // отдельно): горизонтальный в круге лучше пустоты
+        if ($shape !== self::SHAPE_WIDE) {
+            return self::file($code, self::SHAPE_WIDE);
+        }
+
+        return null;
     }
 }
