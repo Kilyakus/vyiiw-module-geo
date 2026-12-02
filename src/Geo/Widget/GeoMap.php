@@ -114,15 +114,38 @@ class GeoMap extends Widget
      *         'label' => 'Россия',           // подсказка
      *         'flag' => 'RU',                // ISO-код: рисуем флаг
      *         'url' => '/admin/geo/countries/191', // клик
+     *         'meta' => [                    // карточка, раскрываемая кликом
+     *             'RU' => 'ISO code',
+     *             'Europe' => 'Continent',
+     *         ],
      *     ]
      *
      * Нужны на карточке континента: рамка показывает материк целиком, а
      * где именно какая страна — видно только по точкам. Флагзик в
      * маркере узнаётся быстрее подписи, поэтому `flag` важнее `label`.
      *
+     * `meta` — пары «значение => подпись» для карточки, которая
+     * раскрывается кликом по метке: флаг слева, название и справочные
+     * данные справа. Порядок пар сохраняется. Пусто — карточки нет, метка
+     * ведёт на `url`, как раньше.
+     *
      * Пустой массив — карта без точек (формы стран, регионов, городов).
      */
     public $markers = [];
+
+    /**
+     * @var bool раскрывать карточку по клику на метку
+     *
+     * Если у метки есть `meta`, клик по ней не уводит со страницы, а
+     * раскрывает рядом панель: флаг слева, название и справочные данные
+     * справа. Ссылка на карточку записи остаётся внутри панели — переход
+     * никуда не пропал, просто перестал быть единственным действием.
+     *
+     * Так удобнее на карточке континента: администратор смотрит «где
+     * какая страна», щёлкает метку и сразу видит код, континент, валюту
+     * и число регионов, не уходя со страницы и не теряя кадр карты.
+     */
+    public $expandable = true;
 
     /**
      * @var bool инлайнить флаги в маркерах
@@ -216,12 +239,27 @@ class GeoMap extends Widget
                 continue;
             }
 
+            $meta = [];
+
+            if (isset($marker['meta']) && is_array($marker['meta'])) {
+                foreach ($marker['meta'] as $value => $label) {
+                    $value = trim((string) $value);
+
+                    if ($value === '' || $value === '—') {
+                        continue;
+                    }
+
+                    $meta[] = ['value' => $value, 'label' => (string) $label];
+                }
+            }
+
             $markers[] = [
                 'lat' => (float) $marker['lat'],
                 'lng' => (float) $marker['lng'],
                 'label' => isset($marker['label']) ? (string) $marker['label'] : '',
                 'flag' => isset($marker['flag']) ? (string) $marker['flag'] : '',
                 'url' => isset($marker['url']) ? (string) $marker['url'] : '',
+                'meta' => $meta,
             ];
         }
 
@@ -412,23 +450,96 @@ class GeoMap extends Widget
                 ]);
             }
 
-            $content = Html::tag('span', $flag, ['class' => 'geo-map-pin-body']);
+            $body = Html::tag('span', $flag, ['class' => 'geo-map-pin-body']);
 
-            if ($marker['url'] !== '') {
-                $content = Html::a($content, $marker['url'], [
-                    'class' => 'geo-map-pin-link',
-                    'title' => $label,
-                    // ссылка ведёт на страницу страны: Pjax-перехода
-                    // здесь нет, а карта грузится обычным запросом
-                    'data-pjax' => '0',
+            /*
+             * Два режима метки.
+             *
+             *  - **карточка есть** (`meta`, `expandable`): тело метки —
+             *    кнопка. Клик раскрывает панель рядом, страница не
+             *    меняется. Ссылка на карточку записи лежит внутри панели —
+             *    переход остался, но перестал быть единственным
+             *    действием клика;
+             *  - **карточки нет**: тело — ссылка, как раньше.
+             *
+             * Кнопка, а не ссылка: `<a>` без `href` не получает клик с
+             * клавиатуры, а `<a href="#">` с `preventDefault` ломает
+             * «открыть в новой вкладке». Кнопка семантически честнее —
+             * она раскрывает панель, а не переходит.
+             */
+            $hasCard = $this->expandable && $marker['meta'] !== [];
+
+            if ($hasCard) {
+                $card = '';
+
+                foreach ($marker['meta'] as $item) {
+                    $card .= Html::tag('div', implode('', [
+                        Html::tag('dt', Html::encode($item['label']), ['class' => 'geo-map-pin-card-label']),
+                        Html::tag('dd', Html::encode($item['value']), ['class' => 'geo-map-pin-card-value']),
+                    ]), ['class' => 'geo-map-pin-card-row']);
+                }
+
+                if ($marker['url'] !== '') {
+                    $card .= Html::a(
+                        Yii::t('geo', 'Open the country card'),
+                        $marker['url'],
+                        [
+                            'class' => 'geo-map-pin-card-open',
+                            'data-pjax' => '0',
+                        ]
+                    );
+                }
+
+                $cardHtml = Html::tag('div', implode('', [
+                    Html::tag('div', implode('', [
+                        $flag !== ''
+                            ? Html::img(Flag::url($marker['flag'], Flag::SHAPE_WIDE), [
+                                'class' => 'geo-map-pin-card-flag',
+                                'alt' => '',
+                                'loading' => 'lazy',
+                            ])
+                            : '',
+                        Html::tag('div', implode('', [
+                            Html::tag('div', Html::encode($label), ['class' => 'geo-map-pin-card-title']),
+                            $marker['flag'] !== ''
+                                ? Html::tag('div', Html::encode($marker['flag']), ['class' => 'geo-map-pin-card-code'])
+                                : '',
+                        ]), ['class' => 'geo-map-pin-card-heading']),
+                    ]), ['class' => 'geo-map-pin-card-header']),
+                    Html::tag('dl', $card, ['class' => 'geo-map-pin-card-meta']),
+                ]), [
+                    'class' => 'geo-map-pin-card',
+                    'hidden' => true,
+                    'data-role' => 'geo-map-pin-card',
                 ]);
+
+                $content = Html::button($body, [
+                    'type' => 'button',
+                    'class' => 'geo-map-pin-link geo-map-pin-toggle',
+                    'title' => $label,
+                    'aria-expanded' => 'false',
+                    'aria-label' => $label,
+                    'data-role' => 'geo-map-pin-toggle',
+                ]) . $cardHtml;
+            } else {
+                $content = $body;
+
+                if ($marker['url'] !== '') {
+                    $content = Html::a($content, $marker['url'], [
+                        'class' => 'geo-map-pin-link',
+                        'title' => $label,
+                        // ссылка ведёт на страницу страны: Pjax-перехода
+                        // здесь нет, а карта грузится обычным запросом
+                        'data-pjax' => '0',
+                    ]);
+                }
             }
 
             $layer .= Html::tag('div', $content, [
                 'class' => 'geo-map-pin',
                 'data-lat' => $marker['lat'],
                 'data-lng' => $marker['lng'],
-                'title' => $label,
+                'title' => $hasCard ? $label : '',
             ]);
         }
 

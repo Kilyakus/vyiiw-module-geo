@@ -3,14 +3,32 @@
 /*
  * Форма страны.
  *
- * ActiveForm в Bootstrap 5 сам расставляет .form-label / .form-control,
- * поэтому инлайновых стилей здесь больше нет.
+ * Страна — предустановленный объект, как континент: код ISO, английское
+ * название, континент, координаты и часовой пояс приходят из каталога
+ * ([[\vyiiw\geo\Data\Countries]]) и здесь только показываются. Править
+ * можно то, что относится к установке, а не к фактам о стране:
+ *
+ *  - телефон и валюту — они меняются в мире;
+ *  - активность и порядок сортировки;
+ *  - переводы названия и синонимы.
+ *
+ * Так сделано намеренно. Если дать править название и код, у страны
+ * появится второй источник истины: в коде «North Macedonia», в базе
+ * «Macedonia», и обновление пакета молча затрёт правку. А правка кода
+ * ещё и отвяжет страну от OSM: импорт ищет её по коду, и следующая
+ * загрузка адреса заведёт дубликат.
+ *
+ * Заблокированные поля показаны обычными строками таблицы, а не серыми
+ * инпутами: у серого поля остаётся вид поля ввода, и администратор
+ * щёлкает в него, чтобы понять, что оно не работает. Справочная строка
+ * читается сразу.
  *
  * @var yii\web\View $this
  * @var vyiiw\geo\Model\Country $model
  */
 
 use vyiiw\geo\Data\Continents;
+use vyiiw\geo\Data\Countries;
 use vyiiw\geo\Helper\Flag;
 use vyiiw\geo\Helper\FormLock;
 use vyiiw\geo\Helper\GeoUrl;
@@ -19,18 +37,63 @@ use vyiiw\geo\Widget\AliasInput;
 use vyiiw\geo\Widget\GeoMap;
 use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
-use yii\helpers\Url;
 use yii\widgets\ActiveForm;
 
-$this->title = $model->isNewRecord ? Yii::t('geo', 'New country') : $model->getDisplayName();
+$this->title = $model->getDisplayName();
 $this->params['breadcrumbs'][] = ['label' => Yii::t('geo', 'Countries'), 'url' => GeoUrl::to(['index'])];
 $this->params['breadcrumbs'][] = $this->title;
 
-$isNew = $model->isNewRecord;
 $level = 'country';
+
+// строка каталога: отсюда берутся значения заблокированных полей, чтобы
+// форма не зависела от того, что лежит в базе, если они вдруг разошлись
+$catalog = Countries::find($model->code);
+
+$fixed = function (string $label, string $value) {
+    return Html::tag(
+        'div',
+        Html::tag('div', Html::encode($label), ['class' => 'small text-body-secondary'])
+        . Html::tag('div', $value !== '' ? Html::encode($value) : '—', ['class' => 'fw-medium']),
+        ['class' => 'col-md-6']
+    );
+};
 ?>
 
 <?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
+
+<div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+    <?= Flag::html($model->code, ['class' => 'geo-flag shadow-sm rounded', 'width' => 64, 'height' => 48, 'title' => $model->code]) ?>
+
+    <div class="flex-grow-1">
+        <div class="h4 m-0"><?= Html::encode($model->getDisplayName()) ?></div>
+        <div class="text-body-secondary small">
+            <?= Html::encode($model->code) ?>
+            ·
+            <?= Html::encode($model->name) ?>
+            <?php if ($model->continent !== null && $model->continent !== ''): ?>
+                ·
+                <?= Html::encode(Continents::list()[$model->continent] ?? $model->continent) ?>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <div class="d-flex gap-2">
+        <?= Html::a(
+            Yii::t('geo', 'Country card'),
+            GeoUrl::to(['view', 'id' => $model->id]),
+            ['class' => 'btn btn-outline-secondary']
+        ) ?>
+        <?= Html::a(
+            Yii::t('geo', 'Regions ({n})', ['n' => $model->getRegions()->count()]),
+            GeoUrl::to(['regions', 'id' => $model->id]),
+            ['class' => 'btn btn-outline-secondary']
+        ) ?>
+    </div>
+</div>
+
+<div class="alert alert-light border small">
+    <?= Yii::t('geo', 'This is a fixed catalog entry. The code, English name, continent, coordinates and time zone come from the package and cannot be changed here.') ?>
+</div>
 
 <?php $form = ActiveForm::begin([
     'id' => 'country-form',
@@ -46,76 +109,57 @@ $level = 'country';
 
 <?php
 /*
- * Код и флаг — рядом: флаг определяется кодом (`resources/flags/{code}.svg`),
- * и при смене кода его видно сразу, без сохранения. Поле ввода живёт в
- * своей колонке, флаг — превью справа от него.
- *
- * После сохранения код заблокирован: по нему импорт находит страну, и
- * правка кода отвязала бы запись от OSM — следующий клик по карте завёл
- * бы её заново.
+ * Заблокированные поля — справочной строкой. Значения берутся из
+ * каталога, а не из модели: если база разошлась с каталогом (старая
+ * установка), форма покажет то, что реально задано кодом, — ровно то,
+ * что вернёт следующая миграция синхронизации.
  */
-$codeField = $form->field($model, 'code')->textInput(FormLock::attributes($level, 'code', $isNew, [
-    'maxlength' => 2,
-    'placeholder' => 'RU',
-    'style' => 'text-transform:uppercase',
-    'id' => 'country-code-input',
-]));
-
-if (FormLock::isLocked($level, 'code', $isNew)) {
-    $codeField->hint(FormLock::reason('code'));
-}
+$catalogName = $catalog !== null ? (string) $catalog[1] : (string) $model->name;
+$catalogContinent = $catalog !== null ? (string) $catalog[2] : (string) $model->continent;
+$catalogLat = $catalog !== null ? (string) $catalog[5] : (string) $model->latitude;
+$catalogLng = $catalog !== null ? (string) $catalog[6] : (string) $model->longitude;
 ?>
-<div class="col-md-6">
-    <div class="d-flex align-items-start gap-3">
-        <div class="flex-grow-1"><?= $codeField ?></div>
-        <div class="pt-4" id="country-flag-preview">
-            <?= Flag::html($model->code, ['class' => 'geo-flag shadow-sm rounded', 'width' => 40, 'height' => 30, 'title' => $model->code]) ?>
-        </div>
-    </div>
-</div>
+
+<div class="col-12"><h6 class="mt-2 mb-0"><?= Yii::t('geo', 'Catalog data') ?></h6></div>
+
+<?= $fixed(Yii::t('geo', 'ISO code'), (string) $model->code) ?>
+<?= $fixed(Yii::t('geo', 'English name'), $catalogName) ?>
+<?= $fixed(Yii::t('geo', 'Continent'), (string) (Continents::list()[$catalogContinent] ?? $catalogContinent)) ?>
+<?= $fixed(Yii::t('geo', 'Time zone'), (string) $model->timezone) ?>
+<?= $fixed(Yii::t('geo', 'Latitude'), $catalogLat) ?>
+<?= $fixed(Yii::t('geo', 'Longitude'), $catalogLng) ?>
+
 <?= TranslationInput::widget([
     'entity' => Country::ALIAS_ENTITY,
     'entityId' => $model->id,
     'model' => $model,
     'attribute' => 'name',
+    // `name` задан каталогом: вкладка EN показывается, но только читается
+    'lockBase' => true,
 ]) ?>
-<?php // список континентов — единый источник: форма, миграция, фильтры ?>
-<?= $form->field($model, 'continent')->dropDownList(Continents::list(), ['prompt' => '—']) ?>
-<?= $form->field($model, 'phone_code')->textInput(['maxlength' => 8, 'placeholder' => '+7']) ?>
-<?= $form->field($model, 'currency')->textInput(['maxlength' => 3, 'placeholder' => 'RUB']) ?>
-<?= $form->field($model, 'timezone')->textInput(['maxlength' => 64, 'placeholder' => 'Asia/Yekaterinburg']) ?>
+
+<div class="col-12"><h6 class="mt-2 mb-0"><?= Yii::t('geo', 'Editable data') ?></h6></div>
+
+<?= $form->field($model, 'phone_code')->textInput([
+    'maxlength' => 8,
+    'placeholder' => '+7',
+])->hint(Yii::t('geo', 'The international dialing prefix. You can change it when a country updates it.')) ?>
+
+<?= $form->field($model, 'currency')->textInput([
+    'maxlength' => 3,
+    'placeholder' => 'RUB',
+    'style' => 'text-transform:uppercase',
+])->hint(Yii::t('geo', 'ISO 4217 currency code. You can change it when a country switches currency.')) ?>
+
 <?php
-$sortField = $form->field($model, 'sort_order')->input('number', FormLock::attributes($level, 'sort_order', $isNew));
+$sortField = $form->field($model, 'sort_order')->input('number');
 
-if (FormLock::isLocked($level, 'sort_order', $isNew)) {
-    $sortField->hint(FormLock::reason('sort_order'));
-}
-
+$sortField->hint(Yii::t('geo', 'Order in lists and on the map. Zero means the default order.'));
 echo $sortField;
 ?>
 
-<?php
-/*
- * Координаты — центр страны из OSM. Правка руками сдвигает страну на
- * карте относительно реальной, а импорт этого не замечает: он привязывает
- * запись по коду и координаты не пересчитывает. Поэтому после сохранения
- * поля заблокированы.
- */
-foreach (['latitude', 'longitude'] as $attribute) {
-    $field = $form->field($model, $attribute)->textInput(
-        FormLock::attributes($level, $attribute, $isNew, ['step' => 'any'])
-    );
-
-    if (FormLock::isLocked($level, $attribute, $isNew)) {
-        $field->hint(FormLock::reason($attribute, $level));
-    }
-
-    echo $field;
-}
-?>
-
 <div class="col-md-6 d-flex align-items-end">
-    <?= $form->field($model, 'is_active')->checkbox() ?>
+    <?= $form->field($model, 'is_active')->checkbox()->hint(Yii::t('geo', 'Inactive countries stay in the catalog but are hidden from suggestions.')) ?>
 </div>
 
 <?= AliasInput::widget([
@@ -127,82 +171,25 @@ foreach (['latitude', 'longitude'] as $attribute) {
 
 <?php
 /*
- * Карта — после полей и до кнопок: администратор видит, где страна, и
- * сразу замечает, если координаты уехали. Кадр подгоняется под границы
- * страны, а не ставит маркер в центре: «Россия» целиком в границах,
- * а не точка посреди Сибири.
- *
- * Новую страну показывать нечем — координат ещё нет, поэтому карта
- * появляется после первого сохранения.
+ * Карта страны — просмотр. Координаты из каталога, маркер не двигается:
+ * правка сдвинула бы страну относительно реальной, а импорт этого не
+ * заметит — он привязывает запись по коду.
  */
-if (!$isNew): ?>
-    <div class="col-12">
-        <label class="form-label d-block"><?= Yii::t('geo', 'On the map') ?></label>
-        <?= GeoMap::widget([
-            'model' => $model,
-            'level' => $level,
-            'editable' => false,
-        ]) ?>
-    </div>
-<?php endif; ?>
+?>
+<div class="col-12">
+    <label class="form-label d-block"><?= Yii::t('geo', 'On the map') ?></label>
+    <?= GeoMap::widget([
+        'model' => $model,
+        'level' => $level,
+        'editable' => false,
+    ]) ?>
+</div>
 
 <div class="col-12 d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>
-
-    <?php if (!$isNew): ?>
-        <?= Html::a(
-            Yii::t('geo', 'Regions ({n})', ['n' => $model->getRegions()->count()]),
-            GeoUrl::to(['regions', 'id' => $model->id]),
-            ['class' => 'btn btn-outline-secondary']
-        ) ?>
-    <?php endif; ?>
-
     <?= Html::a(Yii::t('geo', 'Back to list'), GeoUrl::to(['index']), ['class' => 'btn btn-outline-secondary']) ?>
 </div>
 
 <?php ActiveForm::end() ?>
-
-<?php
-/*
- * Живое превью флага по коду.
- *
- * Раньше сюда встраивалась карта «код → разметка флага» на все 249 стран:
- * страница весила 1,9 МБ, потому что полный каталог SVG лежит рядом с
- * полем ввода одного кода. Теперь превью запрашивает ровно один файл —
- * тот, который нужен:
- *
- *   GET /geo/flag/ru → image/svg+xml (или 404)
- *
- * Запрос идёт с задержкой 250 мс после последнего нажатия: пока код
- * набирают, за файлом не ходим. Ответ кешируется браузером, и повторный
- * набор того же кода уже не запрашивает ничего.
- */
-$this->registerJs(
-    '(function(){'
-    . 'var input=document.getElementById("country-code-input");'
-    . 'var box=document.getElementById("country-flag-preview");'
-    . 'if(!input||!box||input.disabled){return;}'
-    . 'var timer=null,last=null;'
-    . 'input.addEventListener("input",function(){'
-    . '  var code=input.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,2);'
-    . '  clearTimeout(timer);'
-    . '  if(code.length<2){box.innerHTML="";return;}'
-    . '  if(code===last){return;}'
-    . '  timer=setTimeout(function(){'
-    . '    last=code;'
-    . '    var img=document.createElement("img");'
-    . '    img.className="geo-flag shadow-sm rounded";'
-    . '    img.width=40;img.height=30;img.alt=code;img.title=code;'
-    . '    img.onerror=function(){box.innerHTML="";};'
-    . '    img.src="' . Url::to(['/geo/flag/render']) . '?code="+code;'
-    . '    box.innerHTML="";'
-    . '    box.appendChild(img);'
-    . '  },250);'
-    . '});'
-    . '})();',
-    \yii\web\View::POS_READY,
-    'geo-country-flag-preview'
-);
-?>
 
 <?php $this->endContent() ?>

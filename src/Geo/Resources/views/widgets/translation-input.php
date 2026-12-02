@@ -28,6 +28,8 @@
  * @var array $inputOptions
  * @var bool $forceTabs
  * @var string[] $filled
+ * @var bool $lockBase   системное название только для чтения
+ * @var string $baseTitle подпись системного поля для `title`
  */
 
 use vyiiw\geo\Widget\TranslationInput;
@@ -114,11 +116,41 @@ $fieldName = function (string $language) use ($baseLanguage, $baseName) {
                     role="tabpanel"
                     aria-labelledby="<?= Html::encode($tabsId . '-tab-' . $language) ?>"
                 >
-                    <?= $input($fieldName($language), $valueOf($language), [
+                    <?php
+                    /*
+                     * Системный язык у предустановленного объекта
+                     * (`lockBase`) только читается: значение пришло из
+                     * каталога, и правка разошлась бы со справочником.
+                     * Поле не `disabled`, а `readonly`: значение
+                     * остаётся в форме, его видно и можно скопировать,
+                     * но браузер не даст его изменить.
+                     */
+                    $options = [
                         'id' => $tabsId . '-input-' . $language,
                         'placeholder' => TranslationInput::languageLabel($language),
                         'required' => $language === $baseLanguage,
-                    ]) ?>
+                    ];
+
+                    /*
+                     * Заблокированное системное поле рисуется без `name`:
+                     * значение всё равно не должно попасть в POST, а
+                     * `readonly` это не гарантирует (запрос собирают и
+                     * руками). Значение видно, скопировать можно, но
+                     * браузер его не отправит — см. `$input` ниже.
+                     */
+                    if ($lockBase && $language === $baseLanguage) {
+                        $options['readonly'] = true;
+                        $options['class'] = 'form-control';
+                        $options['title'] = $baseTitle . ' — '
+                            . Yii::t('geo', 'set by the catalog and cannot be changed here.');
+                    }
+                    ?>
+                    <?php
+                    $fieldNameOf = $lockBase && $language === $baseLanguage
+                        ? ''
+                        : $fieldName($language);
+                    ?>
+                    <?= $input($fieldNameOf, $valueOf($language), $options) ?>
                 </div>
             <?php endforeach; ?>
         </div>

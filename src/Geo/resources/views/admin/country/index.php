@@ -3,6 +3,12 @@
 /*
  * Список стран.
  *
+ * Страна — предустановленный объект: состав задан каталогом
+ * ([[\vyiiw\geo\Data\Countries]]), поэтому кнопки «создать» и действия
+ * «удалить» здесь нет. Записи приходят с обновлением пакета; из
+ * админки правятся переводы, синонимы, телефон, валюта, активность и
+ * порядок — см. `admin/country/update.php`.
+ *
  * Устроено как admin/index.php модуля user: GridView Bootstrap 5 внутри
  * общего каркаса (_admin_layout), фильтры — строка в шапке таблицы,
  * действия — ActionColumn с иконками.
@@ -117,7 +123,7 @@ $total = (int) $dataProvider->getPagination()->getPageSize();
                     return GeoUrl::to([$action, 'id' => $model->getPrimaryKey()]);
 
                 },
-                'template' => '{regions} {view} {update} {delete}',
+                'template' => '{regions} {view} {update}',
                 'buttons' => [
                     'regions' => function ($url, $model) {
                         return Html::a(
@@ -132,13 +138,6 @@ $total = (int) $dataProvider->getPagination()->getPageSize();
                     'update' => function ($url, $model) {
                         return Html::a('<i class="bi bi-pencil"></i>', $url, ['title' => Yii::t('geo', 'Edit')]);
                     },
-                    'delete' => function ($url, $model) {
-                        return Html::a('<i class="bi bi-trash"></i>', $url, [
-                            'title' => Yii::t('geo', 'Delete'),
-                            'data-method' => 'post',
-                            'data-confirm' => Yii::t('geo', 'Are you sure?'),
-                        ]);
-                    },
                 ],
                 'options' => ['style' => 'width: 8%'],
             ],
@@ -147,12 +146,8 @@ $total = (int) $dataProvider->getPagination()->getPageSize();
 </div>
 <?php Pjax::end() ?>
 
-<div class="mt-3">
-    <?= Html::a(
-        '<i class="bi bi-plus-lg"></i> ' . Yii::t('geo', 'New country'),
-        GeoUrl::to(['create']),
-        ['class' => 'btn btn-primary']
-    ) ?>
+<div class="form-text mt-2">
+    <?= Yii::t('geo', 'The country list is fixed by the package: new entries arrive with an update.') ?>
 </div>
 
 <?php $this->endContent() ?>

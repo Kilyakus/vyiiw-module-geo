@@ -15,8 +15,10 @@ use vyiiw\geo\Controller\BaseController;
 use vyiiw\geo\Data\Continents;
 use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\Alias;
+use vyiiw\geo\Model\ContinentForm;
 use vyiiw\geo\Model\Country;
 use vyiiw\geo\Search\ContinentSearch;
+use vyiiw\geo\Widget\TranslationInput;
 use Yii;
 
 /**
@@ -123,7 +125,15 @@ class ContinentController extends BaseController
 
         return $this->render('view', [
             'code' => $code,
-            'name' => Continents::list()[$code],
+            /*
+             * Название для показа — перевод на язык интерфейса, иначе
+             * системное английское. `Continents::list()` этого не умеет:
+             * он берёт подпись из переводов самого модуля (i18n), а не из
+             * `geo_alias`, — и правка вкладки RU в админке не меняла бы
+             * заголовок карточки. Здесь тот же порядок, что у стран:
+             * перевод администратора важнее встроенного.
+             */
+            'name' => $this->displayName($code),
             'translations' => $this->translationsOf($code),
             'countries' => $countries,
             'bounds' => $this->expandBounds(Continents::bounds($code), $markers),
@@ -145,6 +155,7 @@ class ContinentController extends BaseController
     protected function countryMarkers(array $countries)
     {
         $markers = [];
+        $regionCounts = $this->regionCounts($countries);
 
         foreach ($countries as $country) {
             if (!is_numeric($country->latitude) || !is_numeric($country->longitude)) {
@@ -157,10 +168,98 @@ class ContinentController extends BaseController
                 'label' => $country->getDisplayName(),
                 'flag' => $country->code,
                 'url' => GeoUrl::to(['country/view', 'id' => $country->id]),
+                // карточка, раскрываемая кликом по метке: справочные
+                // данные страны рядом с флагом, без ухода со страницы
+                'meta' => $this->countryCard($country, $regionCounts[$country->id] ?? 0),
             ];
         }
 
         return $markers;
+    }
+
+    /**
+     * Пары «значение => подпись» для карточки метки.
+     *
+     * Порядок — от самого нужного: код и континент ищут чаще, чем
+     * координаты. Пустые значения не попадают: строка «Валюта: —» хуже
+     * отсутствующей строки.
+     *
+     * @param Country $country
+     * @param int     $regions
+     *
+     * @return array<string, string>
+     */
+    protected function countryCard(Country $country, $regions)
+    {
+        $continents = Continents::list();
+
+        return [
+            (string) $country->code => Yii::t('geo', 'ISO code'),
+            (string) ($continents[$country->continent] ?? $country->continent) => Yii::t('geo', 'Continent'),
+            (string) $country->phone_code => Yii::t('geo', 'Phone code'),
+            (string) $country->currency => Yii::t('geo', 'Currency'),
+            (string) $country->timezone => Yii::t('geo', 'Time zone'),
+            $this->coordinates($country) => Yii::t('geo', 'Coordinates'),
+            $regions > 0 ? (string) $regions : '' => Yii::t('geo', 'Regions'),
+            $country->is_active ? Yii::t('geo', 'Yes') : Yii::t('geo', 'No') => Yii::t('geo', 'Active'),
+        ];
+    }
+
+    /**
+     * Координаты строкой: `55.75, 37.62`.
+     *
+     * @param Country $country
+     *
+     * @return string
+     */
+    protected function coordinates(Country $country)
+    {
+        if (!is_numeric($country->latitude) || !is_numeric($country->longitude)) {
+            return '';
+        }
+
+        return rtrim(rtrim(number_format((float) $country->latitude, 2, '.', ''), '0'), '.')
+            . ', '
+            . rtrim(rtrim(number_format((float) $country->longitude, 2, '.', ''), '0'), '.');
+    }
+
+    /**
+     * Число регионов по странам — одним запросом.
+     *
+     * На карточке континента до 58 стран, и `getRegions()->count()` в
+     * цикле — 58 запросов на каждую отрисовку карты и ещё 58 на каждую
+     * смену кадра. Один `GROUP BY` дешевле и честнее.
+     *
+     * @param Country[] $countries
+     *
+     * @return array<int, int>
+     */
+    protected function regionCounts(array $countries)
+    {
+        $ids = [];
+
+        foreach ($countries as $country) {
+            $ids[] = (int) $country->id;
+        }
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $rows = (new \yii\db\Query())
+            ->select(['country_id', 'total' => 'COUNT(*)'])
+            ->from(\vyiiw\geo\Model\Region::tableName())
+            ->where(['country_id' => $ids])
+            ->groupBy('country_id')
+            ->all($this->db());
+
+        $counts = [];
+
+        foreach ($rows as $row) {
+            $counts[(int) $row['country_id']] = (int) $row['total'];
+        }
+
+        return $counts;
     }
 
     /**
@@ -281,6 +380,18 @@ class ContinentController extends BaseController
      * правится, чтобы список континентов не разошёлся с миграцией и
      * фильтрами.
      *
+     * Переводы рисует [[TranslationInput]] — тот же виджет, что у стран и
+     * городов: вкладки языков в порядке приложения, отметки заполненных,
+     * EN последней. Раньше здесь был свой цикл по языкам с отдельными
+     * полями — две разные формы для одного действия: у стран вкладки,
+     * у континентов сетка без вкладок и без EN.
+     *
+     * Модели у континента нет, но виджету нужна: её роль играет
+     * [[ContinentForm]] — он отдаёт название из справочника и номер для
+     * `geo_alias`. Сохранение — [[TranslationInput::save()]] с
+     * `lockBase`: английское название задано кодом, и EN-вкладка только
+     * читается.
+     *
      * @param string $code
      *
      * @return string|\yii\web\Response
@@ -288,18 +399,27 @@ class ContinentController extends BaseController
     public function actionUpdate($code)
     {
         $code = $this->normalizeCode($code);
-        $name = Continents::list()[$code];
+
+        $model = ContinentForm::forCode($code);
 
         if (Yii::$app->request->isPost) {
-            $posted = Yii::$app->request->post('translations', []);
-            $base = $this->baseLanguage();
+            TranslationInput::save($model, Alias::ENTITY_CONTINENT, ['lockBase' => true]);
 
-            Alias::replaceNameTranslations(
-                'continent',
-                Alias::continentEntityId($code),
-                is_array($posted) ? $posted : [],
-                $base
-            );
+            // синонимы континента («Европа», «ЕС») — тем же полем, что у
+            // остальных справочников
+            $aliases = Yii::$app->request->post('aliases');
+
+            if ($aliases !== null) {
+                Alias::replace(
+                    Alias::ENTITY_CONTINENT,
+                    Alias::continentEntityId($code),
+                    \vyiiw\geo\Helper\AliasParser::parse($aliases)
+                );
+            }
+
+            // название континента участвует в списке — кэш переводов в
+            // этом же запросе уже устарел
+            Country::resetNameCache();
 
             Yii::$app->session->setFlash('success', Yii::t('geo', 'Changes saved.'));
 
@@ -308,7 +428,9 @@ class ContinentController extends BaseController
 
         return $this->render('update', [
             'code' => $code,
-            'name' => $name,
+            // заголовок страницы — как у карточки: перевод, иначе системное
+            'name' => $this->displayName($code),
+            'model' => $model,
             'translations' => $this->translationsOf($code),
         ]);
     }
@@ -331,6 +453,32 @@ class ContinentController extends BaseController
         }
 
         return $code;
+    }
+
+    /**
+     * Название континента для показа.
+     *
+     * Порядок: перевод на язык интерфейса из `geo_alias` → английское
+     * название из справочника. Встроенные переводы модуля
+     * ([[Continents::list()]]) сюда не подмешиваются: они нужны, когда
+     * администратор ничего не правил, а здесь решает именно его перевод.
+     *
+     * @param string $code
+     *
+     * @return string
+     */
+    protected function displayName($code)
+    {
+        $language = \vyiiw\geo\Model\GeoModel::displayLanguage();
+        $translations = $this->translationsOf($code);
+
+        if ($language !== 'en' && isset($translations[$language]) && $translations[$language] !== '') {
+            return $translations[$language];
+        }
+
+        $names = Continents::names();
+
+        return $names[$code] ?? $code;
     }
 
     /**

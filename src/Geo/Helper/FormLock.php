@@ -46,8 +46,8 @@ use Yii;
  *    ручной правки, сервис её не знает точнее владельца;
  *  - **новые записи**: пока запись не создана, выбирать родителя и код
  *    нужно. Блокировка включается после сохранения;
- *  - **всё остальное**: название, переводы, синонимы, тип, индекс,
- *    население, часовой пояс, активность, порядок сортировки.
+ *  - **всё остальное**: переводы, синонимы, тип, индекс, население,
+ *    телефон, валюта, активность, порядок сортировки.
  *
  * Правила задаются здесь, а не в шаблонах: у каждого уровня своя форма,
  * и пять копий одного условия рано или поздно разъедутся.
@@ -60,8 +60,14 @@ final class FormLock
      * @var array<string, string[]> служебные поля по уровням
      */
     private const LOCKED = [
-        // код заводится вместе со страной и дальше не меняется
-        'country' => ['code', 'latitude', 'longitude', 'sort_order'],
+        /*
+         * Страна — предустановленный объект, как континент: код, название,
+         * континент, координаты и часовой пояс задаёт каталог
+         * ([[\vyiiw\geo\Data\Countries]]). Телефон и валюту править
+         * можно — они меняются в мире; активность и порядок — решения
+         * администратора.
+         */
+        'country' => ['code', 'name', 'continent', 'latitude', 'longitude', 'timezone'],
         // координаты центра объекта приходят из OSM
         'region' => ['latitude', 'longitude', 'parent_id', 'type', 'sort_order'],
         'city' => ['latitude', 'longitude', 'population', 'type', 'sort_order'],
@@ -116,6 +122,12 @@ final class FormLock
         switch ($field) {
             case 'code':
                 return Yii::t('geo', 'The code links the record to OpenStreetMap and cannot be changed after saving.');
+            case 'name':
+                return Yii::t('geo', 'The English name is set by the country catalog and cannot be changed here.');
+            case 'continent':
+                return Yii::t('geo', 'The continent is set by the country catalog and cannot be changed here.');
+            case 'timezone':
+                return Yii::t('geo', 'The time zone is set by the country catalog and cannot be changed here.');
             case 'latitude':
             case 'longitude':
                 return $level === 'house'

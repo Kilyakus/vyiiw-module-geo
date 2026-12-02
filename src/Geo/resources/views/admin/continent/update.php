@@ -1,20 +1,34 @@
 <?php
 
 /*
- * Форма континента: только переводы.
+ * Форма континента: название и переводы.
  *
- * Код, английское название и состав стран заданы справочником
- * ([[\vyiiw\geo\Data\Continents]]) и здесь не правятся — иначе список
- * континентов разошёлся бы с миграцией и фильтром стран.
+ * Код и состав стран заданы справочником ([[\vyiiw\geo\Data\Continents]])
+ * и здесь не правятся — иначе список континентов разошёлся бы с
+ * миграцией и фильтром стран.
+ *
+ * Переводы рисует [[TranslationInput]] — тот же виджет, что в форме
+ * страны, региона, города и улицы. Раньше здесь был свой цикл по языкам:
+ * сетка полей без вкладок и без EN, тогда как у остальных справочников —
+ * вкладки RU DE ES EN с отметками заполненности. Одно действие в двух
+ * видах — ровно то, чего не должно быть.
+ *
+ * EN-вкладка у континента только для чтения: английское название задано
+ * справочником. Остальные языки пишутся в `geo_alias`
+ * (`entity = 'continent'`, `entity_id` — устойчивый номер континента).
  *
  * @var yii\web\View $this
  * @var string $code
  * @var string $name
+ * @var vyiiw\geo\Model\ContinentForm $model
  * @var array<string, string> $translations
  */
 
 use vyiiw\geo\Helper\ContinentIcon;
 use vyiiw\geo\Helper\GeoUrl;
+use vyiiw\geo\Model\ContinentForm;
+use vyiiw\geo\Widget\AliasInput;
+use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
 use yii\widgets\ActiveForm;
 
@@ -43,60 +57,25 @@ $this->params['breadcrumbs'][] = Yii::t('geo', 'Translations');
 
 <div class="col-12">
     <div class="alert alert-light border small mb-0">
-        <?= Yii::t('geo', 'The name and country list are fixed by the module. Only translations can be edited.') ?>
+        <?= Yii::t('geo', 'The name and country list are fixed by the module. Edit translations, aliases and sort order below.') ?>
     </div>
 </div>
 
-<?php
-/*
- * Поле английского названия — чтобы форма выглядела как у стран, но
- * заблокировано: английское название задано справочником.
- */
-?>
-<div class="col-md-6">
-    <label class="form-label" for="continent-name"><?= Yii::t('geo', 'English name') ?></label>
-    <?= Html::textInput('name', $name, [
-        'class' => 'form-control bg-body-secondary',
-        'id' => 'continent-name',
-        'disabled' => true,
-    ]) ?>
-    <div class="form-text"><?= Yii::t('geo', 'Set by the module list and cannot be changed.') ?></div>
-</div>
+<?= TranslationInput::widget([
+    'entity' => ContinentForm::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'model' => $model,
+    'attribute' => 'name',
+    // «Europe» задано справочником: вкладка EN только читается
+    'lockBase' => true,
+]) ?>
 
-<div class="col-12">
-    <h6 class="mt-3 mb-2"><?= Yii::t('geo', 'Name translations') ?></h6>
-</div>
-
-<?php
-/*
- * Переводы: поля по языкам интерфейса. Язык системного названия не
- * показывается — он и есть английское название выше.
- */
-$module = Yii::$app->getModule('geo');
-$languages = $module !== null && method_exists($module, 'languages') ? $module->languages() : ['ru'];
-$baseLanguage = $module !== null && method_exists($module, 'dataLanguage') ? $module->dataLanguage() : 'en';
-
-foreach ($languages as $language):
-    if ($language === $baseLanguage) {
-        continue;
-    }
-    ?>
-    <div class="col-md-6">
-        <label class="form-label" for="continent-translation-<?= Html::encode($language) ?>">
-            <?= Html::encode(mb_strtoupper($language)) ?>
-        </label>
-        <?= Html::textInput(
-            'translations[' . $language . ']',
-            $translations[$language] ?? '',
-            ['class' => 'form-control', 'id' => 'continent-translation-' . $language]
-        ) ?>
-        <div class="form-text">
-            <?= Yii::t('geo', 'An empty field removes the translation.') ?>
-        </div>
-    </div>
-    <?php
-endforeach;
-?>
+<?= AliasInput::widget([
+    'entity' => ContinentForm::ALIAS_ENTITY,
+    'entityId' => $model->id,
+    'name' => 'aliases',
+    'ownName' => $model->name,
+]) ?>
 
 <div class="col-12 d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>

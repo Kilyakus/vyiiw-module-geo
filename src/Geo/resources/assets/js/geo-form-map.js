@@ -273,7 +273,13 @@
         var drag = null;
 
         this.container.addEventListener('mousedown', function (event) {
-            if (event.target.closest && event.target.closest('button')) {
+            /*
+             * Кнопки и раскрытые карточки — не повод тащить карту.
+             * Панель карточки лежит поверх кадра; потянув в ней текст,
+             * пользователь ожидает выделение, а не сдвиг.
+             */
+            if (event.target.closest &&
+                (event.target.closest('button') || event.target.closest('.geo-map-pin-card'))) {
                 return;
             }
 
@@ -342,6 +348,158 @@
             clear.addEventListener('click', function () {
                 self.setPoint(null, null);
             });
+        }
+
+        this.bindCards();
+    };
+
+    /**
+     * Раскрывающиеся карточки меток.
+     *
+     * Клик по метке не уводит на страницу страны, а раскрывает панель:
+     * флаг, название и справочные данные рядом с меткой. Так администратор
+     * на карточке континента видит «где какая страна» и сразу читает код,
+     * валюту и число регионов, не теряя кадр карты.
+     *
+     * Обработчик один на всю карту, а не по одному на метку: меток бывает
+     * 249, и 249 замыканий — это лишняя память там, где хватает одного
+     * делегированного слушателя. Клик ищет ближайшую метку через
+     * `closest()`.
+     */
+    FormMap.prototype.bindCards = function () {
+        var self = this;
+
+        this.container.addEventListener('click', function (event) {
+            var toggle = event.target.closest ? event.target.closest('[data-role="geo-map-pin-toggle"]') : null;
+
+            if (!toggle) {
+                // клик по панели — не закрываем: там ссылка и выделение
+                if (event.target.closest && event.target.closest('.geo-map-pin-card')) {
+                    return;
+                }
+
+                self.closeCards();
+
+                return;
+            }
+
+            var pin = toggle.closest('.geo-map-pin');
+
+            if (!pin) {
+                return;
+            }
+
+            var isOpen = pin.classList.contains('is-open');
+
+            // открыта только одна карточка: две открытые панели на кадре
+            // 900 px перекрывают друг друга и саму карту
+            self.closeCards();
+
+            if (!isOpen) {
+                self.openCard(pin);
+            }
+        });
+
+        /*
+         * Escape закрывает панель. Это не «приятная мелочь»: панель
+         * перекрывает часть карты, и на узком экране её нечем закрыть,
+         * кроме повторного клика по метке, — а метка может оказаться под
+         * самой панелью.
+         */
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' || event.keyCode === 27) {
+                self.closeCards();
+            }
+        });
+    };
+
+    /**
+     * Раскрыть карточку метки.
+     *
+     * Панель ставится справа от метки; если справа не хватает места, а
+     * слева хватает — переворачивается влево (класс `is-flipped`).
+     * Когда не хватает ни там, ни там (метка у самого края узкой карты),
+     * панель остаётся справа и обрезается краем карты — это лучше, чем
+     * панель поверх формы.
+     *
+     * @param {Element} pin
+     */
+    FormMap.prototype.openCard = function (pin) {
+        var card = pin.querySelector('[data-role="geo-map-pin-card"]');
+
+        if (!card) {
+            return;
+        }
+
+        var toggle = pin.querySelector('[data-role="geo-map-pin-toggle"]');
+
+        pin.classList.add('is-open');
+        card.hidden = false;
+
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', 'true');
+        }
+
+        var mapWidth = this.container.clientWidth;
+        var pinLeft = parseFloat(pin.style.left) || 0;
+        var cardWidth = card.offsetWidth || 252;
+        var gap = 10;
+        var roomRight = mapWidth - (pinLeft + 17) - gap;
+        var roomLeft = pinLeft - 17 - gap;
+
+        pin.classList.toggle('is-flipped', roomRight < cardWidth && roomLeft >= cardWidth);
+
+        /*
+         * По вертикали панель выходит за нижний край карты: у метки внизу
+         * панель высотой 200 px просто исчезнет за `overflow: hidden`.
+         * Прижимаем её вверх, не выше верхней кромки.
+         */
+        var cardHeight = card.offsetHeight || 0;
+        var pinTop = parseFloat(pin.style.top) || 0;
+        var maxTop = this.container.clientHeight - cardHeight - 8;
+        var top = 34;
+
+        if (pinTop + top + cardHeight > this.container.clientHeight) {
+            top = Math.max(-pinTop + 8, maxTop - pinTop);
+        }
+
+        card.style.top = top + 'px';
+    };
+
+    /**
+     * Закрыть все раскрытые карточки.
+     */
+    FormMap.prototype.closeCards = function () {
+        /*
+         * Перебираем точки, а не ищем по DOM. У точек уже есть ссылки на
+         * узлы (`this.points`), и это дешевле `querySelectorAll`: при
+         * 249 метках браузер строил бы выборку на каждый кадр, а список
+         * узлов не меняется вовсе.
+         *
+         * Закрываем только открытые — их ноль или одна, поэтому цикл
+         * почти всегда пустой.
+         */
+        for (var i = 0; i < this.points.length; i++) {
+            var pin = this.points[i].el;
+
+            if (!pin.classList.contains('is-open')) {
+                continue;
+            }
+
+            var card = pin.querySelector('[data-role="geo-map-pin-card"]');
+            var toggle = pin.querySelector('[data-role="geo-map-pin-toggle"]');
+
+            pin.classList.remove('is-open');
+            pin.classList.remove('is-flipped');
+
+            if (card) {
+                card.hidden = true;
+                card.style.top = '';
+            }
+
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', 'false');
+            }
         }
     };
 
@@ -573,6 +731,14 @@
         } else {
             singles = visible;
         }
+
+        /*
+         * Открытая карточка привязана к экранной позиции метки. После
+         * сдвига кадра эта позиция устарела бы, и панель повисла бы не
+         * там, где метка. Закрываем: при смене зума и перетаскивании
+         * пользователь смотрит на карту, а не на панель.
+         */
+        this.closeCards();
 
         this.layoutSingles(singles, height);
         this.layoutClusters(groups);

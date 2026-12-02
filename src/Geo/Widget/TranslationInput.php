@@ -117,6 +117,20 @@ class TranslationInput extends Widget
     public $forceTabs = true;
 
     /**
+     * @var bool системное название нельзя править — только читать
+     *
+     * У обычного справочника вкладка системного языка (`en`) пишет в
+     * колонку `name`: это и есть то, что правит администратор. У страны
+     * `name` задано каталогом ([[\vyiiw\geo\Data\Countries]]), и правка
+     * разошлась бы со справочником; поэтому вкладка показывается, но
+     * поле заблокировано, а [[save()]] её значение не пишет.
+     *
+     * Вкладку не убираем: администратор должен видеть английское
+     * название, по которому ищет импорт и которое уходит в `geo_alias`.
+     */
+    public $lockBase = false;
+
+    /**
      * {@inheritdoc}
      */
     public function init()
@@ -213,6 +227,15 @@ class TranslationInput extends Widget
                 : ($this->model->getAttributeLabel($this->attribute)),
             'baseLanguage' => $this->baseLanguage,
             'baseName' => Html::getInputName($this->model, $this->attribute),
+            /*
+             * Системное значение — сырой атрибут, а не `getDisplayName()`:
+             * у модели с переводами `getDisplayName()` отдаёт перевод на
+             * язык интерфейса, и вкладка EN показала бы то же слово, что
+             * и RU. Системная колонка — это английское написание.
+             *
+             * `getAttribute()` у континента переопределён и таблицы не
+             * требует; у обычных моделей это обычное чтение колонки.
+             */
             'baseValue' => (string) $this->model->getAttribute($this->attribute),
             'languages' => $languages,
             'translations' => $translations,
@@ -220,6 +243,8 @@ class TranslationInput extends Widget
             'inputOptions' => $this->inputOptions,
             'forceTabs' => $this->forceTabs,
             'filled' => $filled,
+            'lockBase' => $this->lockBase,
+            'baseTitle' => $this->model->getAttributeLabel($this->attribute),
         ]);
     }
 
@@ -236,10 +261,13 @@ class TranslationInput extends Widget
      *
      * @param GeoModel $model
      * @param string   $entity
+     * @param array    $options `lockBase` — не писать вкладку системного
+     *                          языка в колонку `name` (название задано
+     *                          каталогом, а не администратором)
      *
      * @return void
      */
-    public static function save($model, $entity)
+    public static function save($model, $entity, array $options = [])
     {
         $input = Yii::$app->request->post('translations');
 
@@ -253,16 +281,20 @@ class TranslationInput extends Widget
         }
 
         $baseLanguage = static::dataLanguage();
+        $lockBase = !empty($options['lockBase']);
 
         /*
          * Вкладка системного языка пишет в `name`. Пустое значение не
          * затирает колонку: она обязательна, и её значение — ключ поиска
          * по латинице. Очистить название вкладкой нельзя намеренно.
+         *
+         * При `lockBase` вкладка только читается: название задано
+         * каталогом, и писать в `name` нечего.
          */
         if (isset($input[$baseLanguage])) {
             $value = trim((string) $input[$baseLanguage]);
 
-            if ($value !== '' && trim((string) $model->getAttribute('name')) !== $value) {
+            if (!$lockBase && $value !== '' && trim((string) $model->getAttribute('name')) !== $value) {
                 $model->setAttribute('name', $value);
                 $model->save(false);
             }
@@ -293,6 +325,26 @@ class TranslationInput extends Widget
         $rows = Alias::nameTranslations($this->entity, (int) $this->entityId);
 
         unset($rows[$this->baseLanguage]);
+
+        /*
+         * Системный язык у предустановленного объекта задан каталогом:
+         * его значение приходит из модели, а не из `geo_alias`. Но в
+         * `geo_alias` мог остаться старый перевод этого языка — например,
+         * русское «Европа» с `language = 'en'` от прежних версий или от
+         * импорта. Если оставить, вкладка EN покажет русское слово рядом
+         * с английским названием. Лишнюю строку убираем при чтении: форма
+         * открывается — и старая запись исчезает из базы.
+         */
+        if ($this->lockBase && isset($rows[$this->baseLanguage])) {
+            Alias::deleteAll([
+                'entity' => $this->entity,
+                'entity_id' => (int) $this->entityId,
+                'language' => $this->baseLanguage,
+                'source' => Alias::SOURCE_NAME,
+            ]);
+
+            unset($rows[$this->baseLanguage]);
+        }
 
         return $rows;
     }
