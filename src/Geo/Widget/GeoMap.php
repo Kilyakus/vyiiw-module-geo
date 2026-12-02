@@ -470,57 +470,54 @@ class GeoMap extends Widget
             $hasCard = $this->expandable && $marker['meta'] !== [];
 
             if ($hasCard) {
-                $card = '';
+                /*
+                 * Раскрытая метка — не отдельная всплывашка рядом, а тот же
+                 * маркер, который раздвинулся: круглый флаг остаётся
+                 * слева, к нему добавляется название с кодом, ниже —
+                 * справочные строки и ссылка на карточку.
+                 *
+                 * Поэтому флаг здесь один, а не два. Раньше в теле метки
+                 * был флаг 1x1, а в панели — второй, 4:3: два разных
+                 * изображения одной страны в одной сущности.
+                 */
+                $heading = Html::tag('span', implode('', [
+                    Html::tag('span', Html::encode($label), ['class' => 'geo-map-pin-name']),
+                    $marker['flag'] !== ''
+                        ? Html::tag('span', Html::encode($marker['flag']), ['class' => 'geo-map-pin-code'])
+                        : '',
+                ]), ['class' => 'geo-map-pin-heading']);
+
+                $rows = '';
 
                 foreach ($marker['meta'] as $item) {
-                    $card .= Html::tag('div', implode('', [
+                    $rows .= Html::tag('div', implode('', [
                         Html::tag('dt', Html::encode($item['label']), ['class' => 'geo-map-pin-card-label']),
                         Html::tag('dd', Html::encode($item['value']), ['class' => 'geo-map-pin-card-value']),
                     ]), ['class' => 'geo-map-pin-card-row']);
                 }
 
-                if ($marker['url'] !== '') {
-                    $card .= Html::a(
+                $open = $marker['url'] !== ''
+                    ? Html::a(
                         Yii::t('geo', 'Open the country card'),
                         $marker['url'],
-                        [
-                            'class' => 'geo-map-pin-card-open',
-                            'data-pjax' => '0',
-                        ]
-                    );
-                }
+                        ['class' => 'geo-map-pin-card-open', 'data-pjax' => '0']
+                    )
+                    : '';
 
-                $cardHtml = Html::tag('div', implode('', [
-                    Html::tag('div', implode('', [
-                        $flag !== ''
-                            ? Html::img(Flag::url($marker['flag'], Flag::SHAPE_WIDE), [
-                                'class' => 'geo-map-pin-card-flag',
-                                'alt' => '',
-                                'loading' => 'lazy',
-                            ])
-                            : '',
-                        Html::tag('div', implode('', [
-                            Html::tag('div', Html::encode($label), ['class' => 'geo-map-pin-card-title']),
-                            $marker['flag'] !== ''
-                                ? Html::tag('div', Html::encode($marker['flag']), ['class' => 'geo-map-pin-card-code'])
-                                : '',
-                        ]), ['class' => 'geo-map-pin-card-heading']),
-                    ]), ['class' => 'geo-map-pin-card-header']),
-                    Html::tag('dl', $card, ['class' => 'geo-map-pin-card-meta']),
+                $content = Html::button($body . $heading, [
+                    'type' => 'button',
+                    'class' => 'geo-map-pin-toggle',
+                    'title' => $label,
+                    'aria-expanded' => 'false',
+                    'data-role' => 'geo-map-pin-toggle',
+                ]) . Html::tag('div', implode('', [
+                    Html::tag('dl', $rows, ['class' => 'geo-map-pin-card-meta']),
+                    $open,
                 ]), [
                     'class' => 'geo-map-pin-card',
                     'hidden' => true,
                     'data-role' => 'geo-map-pin-card',
                 ]);
-
-                $content = Html::button($body, [
-                    'type' => 'button',
-                    'class' => 'geo-map-pin-link geo-map-pin-toggle',
-                    'title' => $label,
-                    'aria-expanded' => 'false',
-                    'aria-label' => $label,
-                    'data-role' => 'geo-map-pin-toggle',
-                ]) . $cardHtml;
             } else {
                 $content = $body;
 

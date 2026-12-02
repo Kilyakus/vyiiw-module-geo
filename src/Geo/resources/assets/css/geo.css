@@ -6,7 +6,7 @@
  */
 
 .geo-address {
-    --geo-map-marker: var(--bs-primary, #0d6efd);
+    --geo-map-marker: #0d6efd;
 }
 
 /* Обёртка строки поиска: от неё отсчитывается выпадающий список. */
@@ -67,7 +67,7 @@
     width: 10px;
     height: 10px;
     margin: -5px 0 0 -5px;
-    background: var(--bs-secondary, #6c757d);
+    background: #6c757d;
     border: 2px solid #fff;
     border-radius: 50%;
     box-shadow: 0 1px 3px rgba(15, 23, 42, .35);
@@ -75,7 +75,7 @@
 }
 
 .geo-map-neighbour:hover {
-    background: var(--bs-primary, #0d6efd);
+    background: #0d6efd;
 }
 
 /* ---------------------------------------------------------------------
@@ -96,6 +96,13 @@
     inset: 0;
     /* слой не перехватывает перетаскивание карты — только сами метки */
     pointer-events: none;
+    /*
+     * Слой меток лежит в разметке ПЕРЕД слоем кластеров, и при
+     * `z-index: auto` у обоих кластеры рисуются поверх — открытая
+     * карточка оказывалась под синими кружками. Поднимаем слой целиком:
+     * внутри него открытая метка уже поднимается до 900.
+     */
+    z-index: 2;
 }
 
 .geo-map-pin {
@@ -200,6 +207,8 @@
 
 .geo-map-clusters {
     pointer-events: none;
+    /* ниже слоя меток: раскрытая карточка не должна уходить под кружки */
+    z-index: 1;
 }
 
 .geo-map-cluster {
@@ -211,7 +220,7 @@
     padding: 0;
     border: 2px solid #fff;
     border-radius: 50%;
-    background: var(--bs-primary, #0d6efd);
+    background: #0d6efd;
     color: #fff;
     font: 600 13px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     letter-spacing: -0.02em;
@@ -228,7 +237,7 @@
 
 .geo-map-cluster:hover,
 .geo-map-cluster:focus-visible {
-    background: var(--bs-primary-text-emphasis, #0a58ca);
+    background: #0a58ca;
     transform: scale(1.1);
     box-shadow: 0 3px 10px rgba(15, 23, 42, .5);
     outline: none;
@@ -240,47 +249,177 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Карточка метки                                                      */
+/* Раскрывающаяся метка                                                */
 /* ------------------------------------------------------------------ */
 
 /*
- * Клик по метке не уводит со страницы, а раскрывает панель рядом:
- * флаг слева, название и справочные данные справа.
+ * Клик по метке не уводит со страницы и не открывает панель в стороне:
+ * раздвигается сам маркер. Круглый флаг остаётся на месте — на острие
+ * капли, — а вправо и вниз добавляется содержимое:
  *
- * Панель живёт внутри `.geo-map-pin`, который вращается вокруг
- * координаты: метка стоит остриём на точке. Панель к этому отношения не
- * имеет — она позиционируется от тела метки и растёт вправо, поэтому
- * кадр карты не надо пересчитывать.
+ *   до клика:   (флаг)
+ *   после:      (флаг)  Россия  RU
+ *               ──────────────────────
+ *               Код ISO        RU
+ *               Континент      Европа
+ *               …
+ *               [Открыть карточку страны]
  *
- * `.geo-map` обрезает всё за своими границами (`overflow: hidden`), и
- * это правильно — иначе панель торчала бы за карту поверх формы. Край
- * контролирует скрипт: он переставляет панель влево, если справа нет
- * места, и прижимает по вертикали.
+ * Почему не отдельная панель рядом: панель — второй объект. Она
+ * закрывает карту, к ней надо тянуться, и в ней приходился повторять
+ * флаг (в теле метки он квадратный 1:1, в панели 4:3) — у одной страны
+ * оказывались два разных изображения. Раздвигающийся маркер остаётся
+ * одним объектом: та же метка, только шире и с содержимым.
+ *
+ * Цвета текста заданы явно, без переменных темы. Это не вкусовщина:
+ * разметка метки подставляется через innerHTML, и всё, что зависит от
+ * переменных темы, работает как повезёт. На живом стенде
+ * `var(--bs-body-color, #212529)` не раскрылся, `color` стал невалидным,
+ * а для наследуемого свойства это значит «взять у родителя» — текст
+ * получил цвет карты и пропал на белом фоне карточки. Поэтому ниже нет
+ * ни одной переменной темы — только литералы.
+ */
+
+.geo-map-pin {
+    /* размеры в одном месте: по ним же считает скрипт */
+    --geo-pin-body: 34px;
+    --geo-pin-card-w: 286px;
+    /*
+     * Высота шапки раскрытой метки. Ровно на 6 px больше тела: флаг
+     * стоит на прежнем месте (верх 0), а снизу остаётся полоска, чтобы
+     * шапка не казалась обрезанной. Содержимое начинается на этой
+     * высоте и стыкуется с шапкой без шва.
+     */
+    --geo-pin-head: 40px;
+}
+
+/*
+ * Кнопка метки — и в свёрнутом, и в раскрытом виде она занимает одно и
+ * то же место: её левый верхний угол совпадает с углом метки. Растёт
+ * она вправо, флаг при этом не сдвигается ни на пиксель.
  */
 .geo-map-pin-toggle {
-    /* кнопка, а не ссылка: сбрасываем вид кнопки браузера */
-    border: 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    width: var(--geo-pin-body);
+    height: var(--geo-pin-body);
+    margin: 0;
     padding: 0;
-    cursor: pointer;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .45);
+    color: #212529;
     font: inherit;
+    line-height: 1.35;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: width .16s ease, height .16s ease, border-radius .16s ease;
 }
+
+.geo-map-pin-toggle:hover,
+.geo-map-pin-toggle:focus-visible {
+    box-shadow: 0 3px 10px rgba(15, 23, 42, .5);
+}
+
+.geo-map-pin-toggle:focus-visible {
+    outline: 2px solid #0d6efd;
+    outline-offset: 1px;
+}
+
+/*
+ * Свёрнутая метка: шапки не видно и она не участвует в раскладке.
+ * Прячем потомка, а не карточку: карточка лежит вне кнопки, потому что
+ * кнопка не может содержать ссылку.
+ */
+.geo-map-pin-toggle > .geo-map-pin-heading {
+    display: none;
+}
+
+/* ─────────── раскрытое состояние ─────────── */
+
+.geo-map-pin.is-open .geo-map-pin-toggle {
+    width: var(--geo-pin-card-w);
+    height: var(--geo-pin-head);
+    /*
+     * Слева и сверху отступа нет: флаг должен остаться ровно там, где
+     * был у свёрнутой метки. Иначе при раскрытии он прыгает вниз-вправо,
+     * и глаз читает это как «метка уехала», хотя остриё на месте.
+     */
+    /* только справа: слева и сверху флаг должен остаться на месте */
+    padding: 0 12px 0 0;
+    border-radius: 10px 10px 0 0;
+    box-shadow: none;
+    white-space: normal;
+}
+
+.geo-map-pin.is-open .geo-map-pin-heading {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+    /* текст по центру тела флага, а не по центру шапки */
+    padding-top: 9px;
+}
+
+/* флаг в раскрытой метке остаётся круглым и стоит на месте */
+.geo-map-pin.is-open .geo-map-pin-body {
+    flex: 0 0 auto;
+    width: var(--geo-pin-body);
+    height: var(--geo-pin-body);
+}
+
+.geo-map-pin-name {
+    overflow: hidden;
+    color: #212529;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.geo-map-pin-code {
+    flex: 0 0 auto;
+    color: #6c757d;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: .04em;
+}
+
+/*
+ * Остриё в раскрытом виде не рисуем: метка становится карточкой, а её
+ * тело из круга превращается в прямоугольник, и треугольник под ним
+ * читался бы как обрывок. Точку и так обозначает флаг — он стоит ровно
+ * на острие.
+ */
+.geo-map-pin.is-open::after {
+    display: none;
+}
+
+/* ─────────── содержимое: строки и ссылка ─────────── */
 
 .geo-map-pin-card {
     position: absolute;
-    z-index: 5;
-    top: 34px;
-    left: 100%;
-    margin-left: 10px;
-    width: 286px;
-    padding: 10px 12px 12px;
-    border-radius: 10px;
+    z-index: 1;
+    top: var(--geo-pin-head);
+    left: 0;
+    box-sizing: border-box;
+    width: var(--geo-pin-card-w);
+    padding: 0 12px 10px;
+    border-radius: 0 0 10px 10px;
     background: #fff;
-    box-shadow: 0 6px 24px rgba(15, 23, 42, .22), 0 1px 3px rgba(15, 23, 42, .18);
-    color: var(--bs-body-color, #212529);
-    font-size: 13px;
-    line-height: 1.35;
+    color: #212529;
+    font-size: 12.5px;
+    line-height: 1.3;
     text-align: left;
-    /* карта не должна утаскивать кадр, когда тянут текст карточки */
     cursor: default;
     white-space: normal;
 }
@@ -289,72 +428,34 @@
     display: none;
 }
 
-/* ножка панели: показывает, к какой метке она относится */
-.geo-map-pin-card::before {
-    content: "";
-    position: absolute;
-    top: 8px;
-    left: -6px;
-    width: 12px;
-    height: 12px;
-    background: #fff;
-    border-radius: 2px;
-    transform: rotate(45deg);
-    box-shadow: -2px 2px 4px rgba(15, 23, 42, .07);
+/*
+ * Тень общая на всю фигуру, а не на шапку и тело по отдельности: две
+ * тени стыковались бы швом ровно посередине карточки.
+ */
+.geo-map-pin.is-open {
+    /*
+     * Выше любой закрытой метки. Закрытые получают z-index по своему Y
+     * (до 1000), чтобы нижние перекрывали верхние — так у флагов
+     * читается, какой ближе. Открытая карточка обязана быть над всеми,
+     * иначе её нижний край перекрывают южные метки, как Мальта и Кипр.
+     */
+    z-index: 9999 !important;
+    filter: drop-shadow(0 10px 16px rgba(15, 23, 42, .26))
+            drop-shadow(0 1px 2px rgba(15, 23, 42, .18));
 }
 
-.geo-map-pin-card-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding-bottom: 8px;
-    margin-bottom: 8px;
-    border-bottom: 1px solid var(--bs-border-color, #dee2e6);
-}
-
-.geo-map-pin-card-flag {
-    flex: 0 0 auto;
-    width: 36px;
-    height: 27px;
-    object-fit: cover;
-    border-radius: 3px;
-    box-shadow: 0 0 0 1px rgba(15, 23, 42, .12);
-}
-
-.geo-map-pin-card-heading {
-    min-width: 0;
-}
-
-.geo-map-pin-card-title {
-    font-weight: 600;
-    font-size: 14px;
-    line-height: 1.2;
-    /* длинные названия не должны растягивать панель */
-    overflow: hidden;
-    text-overflow: ellipsis;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-}
-
-.geo-map-pin-card-code {
-    margin-top: 2px;
-    color: var(--bs-secondary-color, #6c757d);
-    font-size: 11px;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-}
-
+/*
+ * Строки — сетка в две колонки пар, а не список в одну колонку: в одну
+ * у страны набирается восемь строк, и раскрытая метка вырастает на
+ * 220 px, закрывая полкарты.
+ */
 .geo-map-pin-card-meta {
     display: grid;
-    /*
-     * Две колонки пар, а не одна: у страны восемь строк, и в одну
-     * колонку панель вырастает до 220 px, перекрывая полкарты. Пары
-     * узкие, попарно они читаются так же, а высота вдвое меньше.
-     */
     grid-template-columns: 1fr 1fr;
-    gap: 8px 12px;
-    margin: 0;
+    gap: 7px 14px;
+    margin: 0 0 10px;
+    padding: 9px 0 0;
+    border-top: 1px solid #e9ecef;
 }
 
 .geo-map-pin-card-row {
@@ -365,16 +466,17 @@
 
 .geo-map-pin-card-label {
     margin: 0;
-    color: var(--bs-secondary-color, #6c757d);
+    overflow: hidden;
+    color: #6c757d;
     font-size: 11px;
     line-height: 1.25;
-    white-space: nowrap;
-    overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .geo-map-pin-card-value {
     margin: 1px 0 0;
+    color: #212529;
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.3;
@@ -383,48 +485,64 @@
 }
 
 .geo-map-pin-card-open {
-    display: inline-block;
-    margin-top: 10px;
-    padding: 5px 10px;
+    display: block;
+    padding: 7px 10px;
     border-radius: 6px;
-    background: var(--bs-primary, #0d6efd);
+    background: #0d6efd;
     color: #fff;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 500;
+    text-align: center;
     text-decoration: none;
 }
 
 .geo-map-pin-card-open:hover,
 .geo-map-pin-card-open:focus {
-    background: var(--bs-primary-text-emphasis, #0a58ca);
     color: #fff;
+    text-decoration: none;
+    filter: brightness(.92);
 }
 
 /*
- * Панель слева от метки — когда справа нет места. Класс ставит скрипт
- * по фактическим размерам кадра, а не по «примерно».
+ * Раскрытие влево: у правого края карты метка раздвигается не вправо, а
+ * влево. Тело прижимается правым краем к метке, поэтому флаг остаётся
+ * на острие, а содержимое уходит влево.
  */
+.geo-map-pin.is-flipped.is-open .geo-map-pin-toggle {
+    left: auto;
+    right: 0;
+    /* тело растёт влево, флаг остаётся у правого края — на острие */
+    flex-direction: row-reverse;
+    padding: 0 0 0 12px;
+}
+
+.geo-map-pin.is-flipped.is-open .geo-map-pin-heading {
+    justify-content: flex-end;
+}
+
 .geo-map-pin.is-flipped .geo-map-pin-card {
     left: auto;
-    right: 100%;
-    margin-left: 0;
-    margin-right: 10px;
+    right: 0;
 }
 
-.geo-map-pin.is-flipped .geo-map-pin-card::before {
-    left: auto;
-    right: -6px;
-    box-shadow: 2px -2px 4px rgba(15, 23, 42, .07);
+/*
+ * Раскрытие вверх: у нижнего края карты содержимое уходит над шапкой,
+ * флаг снова остаётся на острие. Поменять местами шапку и содержимое
+ * можно только рамкой карточки — они лежат в разных узлах.
+ */
+.geo-map-pin.is-above .geo-map-pin-card {
+    top: auto;
+    bottom: 42px;
+    border-radius: 10px 10px 0 0;
 }
 
-/* открытая метка — поверх соседей, иначе панель уйдёт под соседнюю */
-.geo-map-pin.is-open {
-    z-index: 900 !important;
+.geo-map-pin.is-above .geo-map-pin-toggle {
+    border-radius: 0 0 10px 10px;
 }
 
-/* на узких экранах панель становится шире и переносится под метку */
-@media (max-width: 575.98px) {
-    .geo-map-pin-card {
-        width: min(252px, calc(100vw - 48px));
-    }
+.geo-map-pin.is-above .geo-map-pin-card-meta {
+    margin: 0 0 10px;
+    padding: 0 0 9px;
+    border-top: 0;
+    border-bottom: 1px solid #e9ecef;
 }

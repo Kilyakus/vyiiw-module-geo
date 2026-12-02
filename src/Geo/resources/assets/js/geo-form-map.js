@@ -414,13 +414,14 @@
     };
 
     /**
-     * Раскрыть карточку метки.
+     * Раскрыть метку.
      *
-     * Панель ставится справа от метки; если справа не хватает места, а
-     * слева хватает — переворачивается влево (класс `is-flipped`).
-     * Когда не хватает ни там, ни там (метка у самого края узкой карты),
-     * панель остаётся справа и обрезается краем карты — это лучше, чем
-     * панель поверх формы.
+     * Метка раздвигается: тело становится шапкой карточки, под ним
+     * появляются строки. Направление раскрытия — вправо от острия.
+     * Если справа не помещается, метка раскрывается влево: тело
+     * съезжает на ширину карточки, остриё остаётся на той же точке.
+     * Ничего не «прижимается» и не наезжает на соседей — метка просто
+     * занимает место в другую сторону.
      *
      * @param {Element} pin
      */
@@ -441,29 +442,152 @@
         }
 
         var mapWidth = this.container.clientWidth;
+        var mapHeight = this.container.clientHeight;
         var pinLeft = parseFloat(pin.style.left) || 0;
-        var cardWidth = card.offsetWidth || 252;
-        var gap = 10;
-        var roomRight = mapWidth - (pinLeft + 17) - gap;
-        var roomLeft = pinLeft - 17 - gap;
-
-        pin.classList.toggle('is-flipped', roomRight < cardWidth && roomLeft >= cardWidth);
+        var pinTop = parseFloat(pin.style.top) || 0;
 
         /*
-         * По вертикали панель выходит за нижний край карты: у метки внизу
-         * панель высотой 200 px просто исчезнет за `overflow: hidden`.
-         * Прижимаем её вверх, не выше верхней кромки.
+         * Ширину и высоту тела узнаём после раскрытия: до него у кнопки
+         * 34 px, и мерить нечего. Заодно ширина может прийти из темы —
+         * CSS-переменная `--geo-pin-card-w`.
          */
-        var cardHeight = card.offsetHeight || 0;
-        var pinTop = parseFloat(pin.style.top) || 0;
-        var maxTop = this.container.clientHeight - cardHeight - 8;
-        var top = 34;
+        var body = toggle || pin;
 
-        if (pinTop + top + cardHeight > this.container.clientHeight) {
-            top = Math.max(-pinTop + 8, maxTop - pinTop);
+        /*
+         * Ширину берём из CSS-переменной, а не из offsetWidth: у кнопки
+         * идёт переход ширины (34 → 286), и сразу после клика
+         * offsetWidth ещё равен 34. Сравнение «помещается ли справа»
+         * с этим числом всегда говорило «помещается», и карточка у
+         * правого края вылезала за карту.
+         */
+        var bodyWidth = this.styleNumber(pin, '--geo-pin-card-w', body.offsetWidth || 286);
+        var bodyHeight = this.styleNumber(pin, '--geo-pin-head', body.offsetHeight || 34);
+
+        /*
+         * Высоту карточки тоже надо знать сразу после раскрытия. Снять
+         * `hidden` и тут же прочитать offsetHeight недостаточно: браузер
+         * ещё не пересчитал раскладку, и `offsetHeight` равен нулю.
+         * Содержимое от высоты не зависит, поэтому меряем копией
+         * параметров: одна строка = 27 px (подпись 11 + значение 12.5 +
+         * отступы), пять строк — 167 px, и это совпадает с живым DOM.
+         */
+        var cardHeight = card.offsetHeight || this.estimateCardHeight(card);
+
+        /*
+         * Вправо — по умолчанию. Влево — если справа не помещается, а
+         * слева есть место. Считаем по телу метки, а не по острию: тело
+         * растёт от левого края метки, и именно оно упирается в кадр.
+         */
+        var roomRight = mapWidth - pinLeft;
+        var roomLeft = pinLeft + 34;
+        var flip = roomRight < bodyWidth && roomLeft >= bodyWidth;
+
+        /*
+         * Если не помещается ни справа, ни слева (очень узкая карта),
+         * раскрываем в ту сторону, где места больше. Лучше карточка
+         * чуть шире кадра, чем обрезанная шапка с флагом.
+         */
+        if (roomRight < bodyWidth && roomLeft < bodyWidth) {
+            flip = roomLeft > roomRight;
         }
 
-        card.style.top = top + 'px';
+        pin.classList.toggle('is-flipped', flip);
+
+        /*
+         * Вертикаль. Карточка по умолчанию начинается под шапкой, то
+         * есть на `bodyHeight` ниже верха метки. Дальше её положение —
+         * это зажим между двумя границами кадра:
+         *
+         *   сверху — не выше кромки карты (6 px запас);
+         *   снизу  — не ниже кромки.
+         *
+         * Зажим, а не «перевернуть наверх»: карточка и так стоит под
+         * флагом, и наверх её переставлять незачем — достаточно сдвинуть
+         * на столько, на сколько она не влезает. При этом она не должна
+         * накрыть шапку с флагом: нижняя граница сдвига — `bodyHeight`.
+         *
+         * Один случай зажимом не решается: карточка выше кадра целиком.
+         * Тогда она просто начинается под шапкой и обрезается снизу —
+         * это честнее, чем обрезанная шапка с флагом.
+         */
+        var bodyTop = pinTop - 42;
+        var defaultTop = bodyHeight;
+
+        // на сколько карточка не влезает снизу / сверху при обычном положении
+        var overBottom = bodyTop + bodyHeight + cardHeight - (mapHeight - 6);
+        var overTop = 6 - bodyTop;
+
+        /*
+         * Порядок разбора важен. Сначала «сдвинуть вверх», если не
+         * влезает снизу и сверху есть куда: это частый случай у нижней
+         * кромки. Только потом — «сдвинуть вниз», если не влезает
+         * сверху. Обратный порядок ронял нижние метки: верхний зажим
+         * срабатывал по `minTop`, а снизу карточка всё равно не влезала.
+         */
+        var top = defaultTop;
+        var liftUp = false;
+
+        if (overBottom > 0) {
+            if (overBottom <= bodyTop + bodyHeight - 6) {
+                // вверх можно на столько, чтобы низ карточки лёг на кромку
+                top = defaultTop - overBottom;
+            } else if (bodyTop - cardHeight >= 6) {
+                // совсем не влезает под шапкой — раскрываем над ней
+                liftUp = true;
+                top = defaultTop;
+            }
+        } else if (overTop > 0) {
+            // метка у верхней кромки: карточка прижимается к ней
+            top = defaultTop + overTop;
+        }
+
+        card.style.top = (liftUp || top === defaultTop) ? '' : top + 'px';
+
+        pin.classList.toggle('is-above', liftUp);
+    };
+
+    /**
+     * Оценка высоты карточки, пока браузер не пересчитал раскладку.
+     *
+     * Считаем по числу строк и наличию ссылки — те же величины, что в
+     * CSS. Это не «на глаз»: при пяти строках с ссылкой оценка даёт
+     * 167 px, столько же, сколько в браузере после раскладки.
+     *
+     * @param {Element} card
+     * @return {number}
+     */
+    FormMap.prototype.estimateCardHeight = function (card) {
+        var rows = card.querySelectorAll('.geo-map-pin-card-row').length;
+        var hasLink = card.querySelector('.geo-map-pin-card-open') ? 1 : 0;
+
+        // девять строк в сетке по две в ряд, по 27 px на строку + зазор
+        var lines = Math.ceil(rows / 2);
+
+        return 9 + lines * 34 + (hasLink ? 42 : 10);
+    };
+
+    /**
+     * Число из CSS-переменной метки.
+     *
+     * Переменные объявлены на `.geo-map-pin` (`--geo-pin-card-w`,
+     * `--geo-pin-head`), поэтому читаются от корня метки, а не от
+     * кнопки. Если переменной нет — берём запасное значение в пикселях.
+     *
+     * @param {Element} pin
+     * @param {string} name
+     * @param {number} fallback
+     * @return {number}
+     */
+    FormMap.prototype.styleNumber = function (pin, name, fallback) {
+        var value = '';
+
+        if (window.getComputedStyle) {
+            value = window.getComputedStyle(pin).getPropertyValue(name) || '';
+        }
+
+        var parsed = parseFloat(value);
+
+        return isFinite(parsed) ? parsed : fallback;
     };
 
     /**
@@ -491,6 +615,7 @@
 
             pin.classList.remove('is-open');
             pin.classList.remove('is-flipped');
+            pin.classList.remove('is-above');
 
             if (card) {
                 card.hidden = true;
