@@ -42,8 +42,25 @@ class NominatimGeocoder extends Component implements GeocoderInterface
     public $baseUrl = 'https://nominatim.openstreetmap.org';
     /** @var string|null контакт для User-Agent (требование политики) */
     public $email;
-    /** @var string язык ответов */
-    public $language = 'ru';
+    /**
+     * Язык ответов по умолчанию.
+     *
+     * Обычно это язык системной колонки `name` (`Module::$dataLanguage`),
+     * то есть английский. Запрос всегда содержит ещё и его через
+     * запятую: если английского названия у объекта нет, Nominatim отдаст
+     * запасной вариант, а не пустоту.
+     *
+     * @var string
+     */
+    public $language = 'en';
+
+    /**
+     * Язык интерфейса — его название тоже приходит в `namedetails`,
+     * чтобы вкладка перевода не оставалась пустой после импорта.
+     *
+     * @var string|null
+     */
+    public $uiLanguage;
     /** @var bool включён ли сервис */
     public $enabled = false;
     /** @var int таймаут запроса, секунды */
@@ -95,7 +112,7 @@ class NominatimGeocoder extends Component implements GeocoderInterface
             // OSM по каждому уровню, как было в старом Handle::xml2array()
             'namedetails' => 1,
             'limit' => (int) ($options['limit'] ?? $this->limit),
-            'accept-language' => $options['language'] ?? $this->language,
+            'accept-language' => $this->acceptLanguage($options),
         ];
 
         if (!empty($options['country'])) {
@@ -148,7 +165,7 @@ class NominatimGeocoder extends Component implements GeocoderInterface
             'format' => 'jsonv2',
             'addressdetails' => 1,
             'namedetails' => 1,
-            'accept-language' => $options['language'] ?? $this->language,
+            'accept-language' => $this->acceptLanguage($options),
         ];
 
         $row = $this->request('/reverse', $params);
@@ -158,6 +175,37 @@ class NominatimGeocoder extends Component implements GeocoderInterface
         }
 
         return $this->normalize($row);
+    }
+
+    /**
+     * `accept-language` для запроса.
+     *
+     * Nominatim отдаёт `address` на первом языке, который у него есть в
+     * списке. Первым идёт язык системной колонки `name` (английский) —
+     * именно его значение попадёт в `name` при импорте. Язык интерфейса
+     * добавляется вторым, чтобы тексты вроде `display_name` и вспомога-
+     * тельные поля не теряли родной язык, а `namedetails` всё равно
+     * содержит все языки объекта.
+     *
+     * Явно переданный в `$options['language']` язык имеет приоритет.
+     *
+     * @param array $options
+     *
+     * @return string
+     */
+    protected function acceptLanguage(array $options)
+    {
+        if (!empty($options['language'])) {
+            return (string) $options['language'];
+        }
+
+        $languages = [$this->language];
+
+        if ($this->uiLanguage !== null && $this->uiLanguage !== '') {
+            $languages[] = (string) $this->uiLanguage;
+        }
+
+        return implode(',', array_unique(array_filter($languages)));
     }
 
     /**
@@ -266,6 +314,17 @@ class NominatimGeocoder extends Component implements GeocoderInterface
         $result->latitude = isset($row['lat']) ? (float) $row['lat'] : null;
         $result->longitude = isset($row['lon']) ? (float) $row['lon'] : null;
         $result->displayName = isset($row['display_name']) ? (string) $row['display_name'] : null;
+
+        /*
+         * `boundingbox` — границы объекта: [юг, север, запад, восток].
+         * Порядок у Nominatim отличается от привычного [юг, запад, север,
+         * восток], поэтому переставляем сразу здесь: дальше по коду
+         * используется только один порядок.
+         */
+        if (!empty($row['boundingbox']) && is_array($row['boundingbox']) && count($row['boundingbox']) === 4) {
+            $box = array_map('floatval', array_values($row['boundingbox']));
+            $result->boundingBox = [$box[0], $box[2], $box[1], $box[3]];
+        }
         $result->translations = $this->translations($row);
         $result->aliases = AliasParser::fromNamedetails(
             isset($row['namedetails']) && is_array($row['namedetails']) ? $row['namedetails'] : [],

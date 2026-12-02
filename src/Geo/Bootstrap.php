@@ -159,7 +159,10 @@ class Bootstrap implements BootstrapInterface
                 'class' => NominatimGeocoder::class,
                 'baseUrl' => $module->geocoderBaseUrl,
                 'email' => $module->geocoderEmail,
-                'language' => $module->geocoderLanguage,
+                // первый язык ответа — язык системной колонки `name`
+                'language' => $module->dataLanguage(),
+                // второй — язык интерфейса: его название тоже придёт
+                'uiLanguage' => $module->geocoderLanguage,
                 'enabled' => $module->geocoderEnabled,
                 'timeout' => (int) $module->geocoderTimeout,
                 'cacheDuration' => (int) $module->geocoderCacheDuration,

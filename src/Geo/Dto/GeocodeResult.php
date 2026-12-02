@@ -56,6 +56,17 @@ final class GeocodeResult
     public $longitude;
     /** @var string|null */
     public $displayName;
+
+    /**
+     * Границы объекта: `[южная широта, западная долгота, северная, восточная]`.
+     *
+     * Nominatim отдаёт их в `boundingbox` строковым массивом на каждый
+     * ответ. Нужны, чтобы карта в форме показала объект целиком: маркер
+     * в центре Африки не рассказывает, где её края.
+     *
+     * @var array{0: float, 1: float, 2: float, 3: float}|null
+     */
+    public $boundingBox;
     /**
      * Названия объекта на других языках: `['ru' => 'Екатеринбург', 'en' => 'Yekaterinburg']`.
      *
@@ -108,6 +119,10 @@ final class GeocodeResult
 
         if (isset($data['longitude']) && $data['longitude'] !== '') {
             $result->longitude = (float) $data['longitude'];
+        }
+
+        if (isset($data['boundingBox']) && is_array($data['boundingBox']) && count($data['boundingBox']) === 4) {
+            $result->boundingBox = array_map('floatval', array_values($data['boundingBox']));
         }
 
         if (isset($data['aliases']) && is_array($data['aliases'])) {

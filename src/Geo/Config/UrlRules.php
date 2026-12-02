@@ -63,8 +63,13 @@ final class UrlRules
 
             // SVG-флаг страны: /geo/flag/ru
             // Отдаётся точечно, без публикации всего каталога в assets/.
+            'flag/continent' => 'flag/continent',
             'flag/<code:[A-Za-z]{2}>' => 'flag/render',
             'flag/render' => 'flag/render',
+
+            // отдельные файлы ресурсов по белому списку: /geo/asset/map
+            'asset/<name:[a-z]+>' => 'asset/index',
+            'asset' => 'asset/index',
         ];
     }
 
@@ -80,6 +85,7 @@ final class UrlRules
         ];
 
         $map = [
+            'continents' => 'admin/continent',
             'countries' => 'admin/country',
             'regions' => 'admin/region',
             'cities' => 'admin/city',
@@ -89,6 +95,19 @@ final class UrlRules
 
         foreach ($map as $segment => $controller) {
             $patterns[$segment] = $controller . '/index';
+
+            /*
+             * Континенты адресуются кодом (`AF`), а не id: таблицы у них
+             * нет, и числового ключа не существует. Остальные уровни —
+             * числом, как и раньше.
+             */
+            if ($segment === 'continents') {
+                $patterns[$segment . '/<code:[A-Za-z]{2}>'] = $controller . '/view';
+                $patterns[$segment . '/<code:[A-Za-z]{2}>/update'] = $controller . '/update';
+
+                continue;
+            }
+
             $patterns[$segment . '/create'] = $controller . '/create';
             $patterns[$segment . '/<id:\\d+>'] = $controller . '/view';
             $patterns[$segment . '/<id:\\d+>/update'] = $controller . '/update';

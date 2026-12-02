@@ -13,6 +13,7 @@ namespace vyiiw\geo\Controller;
 
 use vyiiw\geo\Helper\AliasParser;
 use vyiiw\geo\Model\Alias;
+use vyiiw\geo\Helper\FormLock;
 use vyiiw\geo\Widget\TranslationInput;
 use Yii;
 use yii\web\Response;
@@ -202,7 +203,61 @@ trait CrudTrait
 
         $model->load($request->post());
 
+        $this->restoreLocked($model);
+
         return true;
+    }
+
+    /**
+     * Вернуть прежние значения служебных полей.
+     *
+     * В разметке такие поля помечены `disabled`, и браузер их в POST не
+     * отправляет. Но запрос можно собрать руками — тогда форма
+     * перезапишет код страны или координаты из OSM. Проверка здесь, а не
+     * только в шаблоне, потому что шаблон — это про удобство, а это —
+     * про целостность.
+     *
+     * @param \yii\db\ActiveRecord $model
+     *
+     * @return void
+     */
+    protected function restoreLocked($model)
+    {
+        if ($model->getIsNewRecord()) {
+            return;
+        }
+
+        $level = $this->levelOf();
+
+        if ($level === null) {
+            return;
+        }
+
+        $old = $model->getOldAttributes();
+
+        foreach (FormLock::lockedFields($level) as $field) {
+            if (!$model->hasAttribute($field)) {
+                continue;
+            }
+
+            $model->setAttribute($field, $old[$field] ?? null);
+        }
+    }
+
+    /**
+     * Уровень записи по имени контроллера.
+     *
+     * `admin/country` → `country`. Нужен, чтобы правила блокировки и
+     * поиск карты не заводили по копии на каждый контроллер.
+     *
+     * @return string|null
+     */
+    protected function levelOf()
+    {
+        $id = (string) $this->id;
+        $id = preg_replace('#^admin/#', '', $id);
+
+        return in_array($id, ['country', 'region', 'city', 'street', 'house'], true) ? $id : null;
     }
 
     /**

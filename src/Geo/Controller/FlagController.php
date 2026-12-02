@@ -11,6 +11,7 @@
 
 namespace vyiiw\geo\Controller;
 
+use vyiiw\geo\Helper\ContinentIcon;
 use vyiiw\geo\Helper\Flag;
 use Yii;
 use yii\web\Controller;
@@ -79,6 +80,39 @@ class FlagController extends Controller
 
         // имя файла = код страны: содержимое меняется только вместе с
         // версией пакета, поэтому агрессивный кеш безопасен
+        $response->headers->set('Cache-Control', 'public, max-age=2592000, immutable');
+        $response->data = $svg;
+
+        return $response;
+    }
+
+    /**
+     * Иконка континента по коду.
+     *
+     * `GET /geo/flag/continent?code=EU` → `image/svg+xml`.
+     *
+     * Отдельного контроллера нет: иконки лежат рядом с флагами, отдаются
+     * тем же способом и кешируются теми же заголовками. Код континента
+     * один на всю поставку, поэтому `immutable` тут так же безопасен.
+     *
+     * @param string|null $code
+     *
+     * @return Response
+     *
+     * @throws NotFoundHttpException иконки нет
+     */
+    public function actionContinent($code = null)
+    {
+        $code = $code !== null ? $code : Yii::$app->request->get('code');
+        $svg = ContinentIcon::svg($code);
+
+        if ($svg === null) {
+            throw new NotFoundHttpException(Yii::t('geo', 'Unknown continent.'));
+        }
+
+        $response = Yii::$app->response;
+        $response->format = Response::FORMAT_RAW;
+        $response->headers->set('Content-Type', 'image/svg+xml; charset=UTF-8');
         $response->headers->set('Cache-Control', 'public, max-age=2592000, immutable');
         $response->data = $svg;
 

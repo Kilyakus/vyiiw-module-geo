@@ -12,9 +12,11 @@
 
 use vyiiw\geo\Data\Continents;
 use vyiiw\geo\Helper\Flag;
+use vyiiw\geo\Helper\FormLock;
 use vyiiw\geo\Helper\GeoUrl;
 use vyiiw\geo\Model\Country;
 use vyiiw\geo\Widget\AliasInput;
+use vyiiw\geo\Widget\GeoMap;
 use vyiiw\geo\Widget\TranslationInput;
 use yii\helpers\Html;
 use yii\helpers\Url;
@@ -25,6 +27,7 @@ $this->params['breadcrumbs'][] = ['label' => Yii::t('geo', 'Countries'), 'url' =
 $this->params['breadcrumbs'][] = $this->title;
 
 $isNew = $model->isNewRecord;
+$level = 'country';
 ?>
 
 <?php $this->beginContent(__DIR__ . '/../../shared/_admin_layout.php') ?>
@@ -46,13 +49,21 @@ $isNew = $model->isNewRecord;
  * Код и флаг — рядом: флаг определяется кодом (`resources/flags/{code}.svg`),
  * и при смене кода его видно сразу, без сохранения. Поле ввода живёт в
  * своей колонке, флаг — превью справа от него.
+ *
+ * После сохранения код заблокирован: по нему импорт находит страну, и
+ * правка кода отвязала бы запись от OSM — следующий клик по карте завёл
+ * бы её заново.
  */
-$codeField = $form->field($model, 'code')->textInput([
+$codeField = $form->field($model, 'code')->textInput(FormLock::attributes($level, 'code', $isNew, [
     'maxlength' => 2,
     'placeholder' => 'RU',
     'style' => 'text-transform:uppercase',
     'id' => 'country-code-input',
-]);
+]));
+
+if (FormLock::isLocked($level, 'code', $isNew)) {
+    $codeField->hint(FormLock::reason('code'));
+}
 ?>
 <div class="col-md-6">
     <div class="d-flex align-items-start gap-3">
@@ -73,9 +84,35 @@ $codeField = $form->field($model, 'code')->textInput([
 <?= $form->field($model, 'phone_code')->textInput(['maxlength' => 8, 'placeholder' => '+7']) ?>
 <?= $form->field($model, 'currency')->textInput(['maxlength' => 3, 'placeholder' => 'RUB']) ?>
 <?= $form->field($model, 'timezone')->textInput(['maxlength' => 64, 'placeholder' => 'Asia/Yekaterinburg']) ?>
-<?= $form->field($model, 'sort_order')->input('number') ?>
-<?= $form->field($model, 'latitude')->textInput() ?>
-<?= $form->field($model, 'longitude')->textInput() ?>
+<?php
+$sortField = $form->field($model, 'sort_order')->input('number', FormLock::attributes($level, 'sort_order', $isNew));
+
+if (FormLock::isLocked($level, 'sort_order', $isNew)) {
+    $sortField->hint(FormLock::reason('sort_order'));
+}
+
+echo $sortField;
+?>
+
+<?php
+/*
+ * Координаты — центр страны из OSM. Правка руками сдвигает страну на
+ * карте относительно реальной, а импорт этого не замечает: он привязывает
+ * запись по коду и координаты не пересчитывает. Поэтому после сохранения
+ * поля заблокированы.
+ */
+foreach (['latitude', 'longitude'] as $attribute) {
+    $field = $form->field($model, $attribute)->textInput(
+        FormLock::attributes($level, $attribute, $isNew, ['step' => 'any'])
+    );
+
+    if (FormLock::isLocked($level, $attribute, $isNew)) {
+        $field->hint(FormLock::reason($attribute, $level));
+    }
+
+    echo $field;
+}
+?>
 
 <div class="col-md-6 d-flex align-items-end">
     <?= $form->field($model, 'is_active')->checkbox() ?>
@@ -87,6 +124,27 @@ $codeField = $form->field($model, 'code')->textInput([
     'name' => 'aliases',
     'ownName' => $model->name,
 ]) ?>
+
+<?php
+/*
+ * Карта — после полей и до кнопок: администратор видит, где страна, и
+ * сразу замечает, если координаты уехали. Кадр подгоняется под границы
+ * страны, а не ставит маркер в центре: «Россия» целиком в границах,
+ * а не точка посреди Сибири.
+ *
+ * Новую страну показывать нечем — координат ещё нет, поэтому карта
+ * появляется после первого сохранения.
+ */
+if (!$isNew): ?>
+    <div class="col-12">
+        <label class="form-label d-block"><?= Yii::t('geo', 'On the map') ?></label>
+        <?= GeoMap::widget([
+            'model' => $model,
+            'level' => $level,
+            'editable' => false,
+        ]) ?>
+    </div>
+<?php endif; ?>
 
 <div class="col-12 d-flex gap-2 mt-4">
     <button type="submit" class="btn btn-primary"><?= Yii::t('geo', 'Save') ?></button>
@@ -123,7 +181,7 @@ $this->registerJs(
     '(function(){'
     . 'var input=document.getElementById("country-code-input");'
     . 'var box=document.getElementById("country-flag-preview");'
-    . 'if(!input||!box){return;}'
+    . 'if(!input||!box||input.disabled){return;}'
     . 'var timer=null,last=null;'
     . 'input.addEventListener("input",function(){'
     . '  var code=input.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,2);'

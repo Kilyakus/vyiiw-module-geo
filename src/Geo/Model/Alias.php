@@ -49,6 +49,16 @@ class Alias extends ActiveRecord
     /** @var string */
     public const ENTITY_STREET = 'street';
 
+    /**
+     * Континент.
+     *
+     * Своей таблицы у континентов нет — это семь неизменных строк из
+     * [[\vyiiw\geo\Data\Continents]]. В `entity_id` лежит не код, а
+     * число: колонка `int`, и менять её тип ради семи записей незачем.
+     * Соответствие «код → число» задаёт [[continentEntityId()]].
+     */
+    public const ENTITY_CONTINENT = 'continent';
+
     /** @var string введён администратором в админке */
     public const SOURCE_MANUAL = 'manual';
 
@@ -100,7 +110,15 @@ class Alias extends ActiveRecord
         return [
             [['entity', 'entity_id', 'name'], 'required'],
             [['entity'], 'in', 'range' => array_keys(self::entityList())],
-            [['entity_id'], 'integer'],
+            [
+                ['entity_id'],
+                'integer',
+                // у континента `entity_id` — код (`AF`), а не число:
+                // таблицы нет, а колонка в базе целочисленная
+                'when' => function ($model) {
+                    return $model->entity !== self::ENTITY_CONTINENT;
+                },
+            ],
             [['name'], 'trim'],
             [['name'], 'string', 'max' => 255],
             [['language'], 'string', 'max' => 8],
@@ -209,6 +227,7 @@ class Alias extends ActiveRecord
     public static function entityList()
     {
         return [
+            self::ENTITY_CONTINENT => Yii::t('geo', 'Continent'),
             self::ENTITY_COUNTRY => Yii::t('geo', 'Country'),
             self::ENTITY_REGION => Yii::t('geo', 'Region'),
             self::ENTITY_CITY => Yii::t('geo', 'City'),
@@ -479,8 +498,54 @@ class Alias extends ActiveRecord
         return $out;
     }
 
+    /** @var array<string, int> код континента => значение entity_id */
+    private static $continentIds = [
+        'EU' => 1,
+        'AS' => 2,
+        'AF' => 3,
+        'NA' => 4,
+        'SA' => 5,
+        'OC' => 6,
+        'AN' => 7,
+    ];
+
+    /**
+     * `entity_id` для континента.
+     *
+     * Таблицы нет, поэтому код переводят в устойчивое число: порядок
+     * задан списком, и он не меняется между установками. Иначе перевод
+     * «Африка» оказался бы привязан к разным континентам на разных
+     * сайтах.
+     *
+     * @param string $code код континента (`EU`, `AS`, …)
+     *
+     * @return int
+     */
+    public static function continentEntityId($code)
+    {
+        $code = strtoupper(trim((string) $code));
+
+        return self::$continentIds[$code] ?? 0;
+    }
+
+    /**
+     * Код континента по `entity_id`.
+     *
+     * @param int|string $entityId
+     *
+     * @return string|null null — такого континента нет
+     */
+    public static function continentCodeOf($entityId)
+    {
+        $code = array_search((int) $entityId, self::$continentIds, true);
+
+        return $code === false ? null : (string) $code;
+    }
+
     /**
      * Модель объекта, к которому относится синоним.
+     *
+     * У континента модели нет — справочник статичный, поэтому `null`.
      *
      * @return GeoModel|null
      */

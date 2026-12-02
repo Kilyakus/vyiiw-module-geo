@@ -13,6 +13,8 @@ namespace vyiiw\geo\Service;
 
 use vyiiw\geo\Contract\GeocoderInterface;
 use vyiiw\geo\Dto\GeocodeResult;
+use vyiiw\geo\Helper\TableNameHelper;
+use vyiiw\geo\Helper\Transliterator;
 use vyiiw\geo\Model\Alias;
 use vyiiw\geo\Model\City;
 use vyiiw\geo\Model\Country;
@@ -22,6 +24,9 @@ use vyiiw\geo\Model\Region;
 use vyiiw\geo\Model\Street;
 use Yii;
 use yii\base\Component;
+use yii\base\InvalidConfigException;
+use yii\db\ActiveQuery;
+use yii\db\ActiveRecord;
 use yii\db\Exception as DbException;
 
 /**
@@ -31,7 +36,25 @@ use yii\db\Exception as DbException;
  * улицы и дома из внешних данных. Всё остальное (автодополнение,
  * виджет, импорт из файла) вызывает этот сервис.
  *
- * Правила:
+ * ---------------------------------------------------------------------------
+ * Про язык названий
+ * ---------------------------------------------------------------------------
+ * Колонка `name` — системная и всегда английская, остальные языки живут
+ * переводами в `geo_alias` (`source = 'name'`).
+ *
+ * Nominatim же отдаёт `address` на языке запроса, а у нас это русский:
+ * `state` = «Московская область». Поэтому писать `address` в `name`
+ * напрямую нельзя — получится английская колонка с русским текстом,
+ * вкладка EN в форме покажет русское, а RU останется пустой.
+ *
+ * Английское название берётся из `namedetails` (`name:en`), а если его
+ * нет — из отдельного запроса на языке `name`. Поиск существующей записи
+ * идёт по `name` и по переводам сразу, иначе повторный импорт создаст
+ * «Московская область» рядом с «Moscow Oblast».
+ *
+ * ---------------------------------------------------------------------------
+ * Остальные правила
+ * ---------------------------------------------------------------------------
  *  - ничего не перезаписывается молча: если запись уже есть, остаются её
  *    данные, дописываются только отсутствующие координаты;
  *  - всё в одной транзакции — половина адреса в БД не появится;
@@ -42,6 +65,26 @@ class AddressImporter extends Component
 {
     /** @var bool писать в лог, что было создано */
     public $verbose = false;
+
+    /**
+     * Язык системной колонки `name`.
+     *
+     * Совпадает с [[Module::dataLanguage()]]; хранится здесь, чтобы
+     * импортёр не зависел от наличия модуля в приложении (например, в
+     * консольной команде или в тестах).
+     *
+     * @var string
+     */
+    public $baseLanguage = 'en';
+
+    /**
+     * Языки, которые нужно заполнить вкладками перевода.
+     *
+     * Пустой массив — брать из [[Module::languages()]].
+     *
+     * @var string[]
+     */
+    public $languages = [];
 
     /**
      * Импортировать разобранный адрес.
@@ -90,6 +133,8 @@ class AddressImporter extends Component
         ];
     }
 
+    /* ------------------------------ уровни ------------------------------ */
+
     /**
      * @param GeocodeResult $result
      * @param array         $created
@@ -104,9 +149,7 @@ class AddressImporter extends Component
             $country = Country::find()->whereCode($code)->one();
 
             if ($country !== null) {
-                $this->fillCoordinates($country, $result);
-                $this->fillEnglishName($country, $result);
-                $this->fillAliases($country, $result);
+                $this->fillLevel($country, $result, 'country', $result->country);
 
                 return $country;
             }
@@ -117,19 +160,16 @@ class AddressImporter extends Component
         }
 
         // Страна могла быть заведена вручную без кода
-        $country = Country::find()
-            ->andWhere(['like', 'name', trim($result->country)])
-            ->one();
+        $country = $this->findLevel(Country::find(), $result, 'country', $result->country);
 
         if ($country !== null) {
-            $this->fillCoordinates($country, $result);
-            $this->fillEnglishName($country, $result);
-            $this->fillAliases($country, $result);
-
-            if ($country->code === null || $country->code === '') {
-                // код неизвестен — оставляем как есть, администратор поправит
-                return $country;
+            if ($code !== null && ($country->code === null || $country->code === '')) {
+                // код был неизвестен — импорт его знает, дописываем
+                $country->code = $code;
+                $country->save(false);
             }
+
+            $this->fillLevel($country, $result, 'country', $result->country);
 
             return $country;
         }
@@ -138,15 +178,15 @@ class AddressImporter extends Component
         // у страны код обязателен — если сервис его не дал, подставляем
         // служебный код, который легко найти в админке
         $country->code = $code !== null ? $code : $this->guessCountryCode($result->country);
-        $country->name = $result->country;
+
+        $names = $this->levelNames($result, 'country', $result->country);
+        $country->name = $names['name'];
 
         // Координаты — центр страны, а не точка, где кликнули. Иначе
         // страна получает координаты случайного дома: по ним потом
         // двигается карта, и «выбрать Россию» уводит в чужой двор.
-        $point = $this->pointOf($result->country, $result, 'country');
-
-        $country->latitude = $point[0];
-        $country->longitude = $point[1];
+        $country->latitude = $names['point'][0];
+        $country->longitude = $names['point'][1];
         $country->is_active = true;
 
         if (!$this->save($country, 'country «' . $result->country . '»')) {
@@ -155,10 +195,8 @@ class AddressImporter extends Component
 
         $created[] = 'country:' . $country->id;
 
-        // у новой записи перевод названия тоже сразу заполняем — иначе
-        // колонка остаётся пустой до ручной правки в админке
-        $this->fillEnglishName($country, $result);
-        $this->fillAliases($country, $result);
+        $this->fillTranslations($country, $names['translations']);
+        $this->fillAliases($country, $result, 'country', $result->country);
 
         return $country;
     }
@@ -176,28 +214,32 @@ class AddressImporter extends Component
             return null;
         }
 
-        $region = Region::find()
-            ->whereCountry($country->id)
-            ->andWhere(['like', 'name', trim($result->region)])
-            ->one();
+        $region = $this->findLevel(
+            Region::find()->whereCountry($country->id),
+            $result,
+            'region',
+            $result->region
+        );
 
         if ($region !== null) {
-            $this->fillCoordinates($region, $result);
-            $this->fillEnglishName($region, $result);
-            $this->fillAliases($region, $result);
+            $this->fillLevel($region, $result, 'region', $result->region);
 
             return $region;
         }
 
+        $names = $this->levelNames(
+            $result,
+            'region',
+            $result->region,
+            trim($result->region . ', ' . (string) $result->country)
+        );
+
         $region = new Region();
         $region->country_id = $country->id;
-        $region->name = $result->region;
+        $region->name = $names['name'];
         $region->type = Region::TYPE_ADMINISTRATIVE;
-
-        $point = $this->pointOf(trim($result->region . ', ' . (string) $result->country), $result, 'region');
-
-        $region->latitude = $point[0];
-        $region->longitude = $point[1];
+        $region->latitude = $names['point'][0];
+        $region->longitude = $names['point'][1];
         $region->is_active = true;
 
         if (!$this->save($region, 'region «' . $result->region . '»')) {
@@ -206,10 +248,8 @@ class AddressImporter extends Component
 
         $created[] = 'region:' . $region->id;
 
-        // у новой записи перевод названия тоже сразу заполняем — иначе
-        // колонка остаётся пустой до ручной правки в админке
-        $this->fillEnglishName($region, $result);
-        $this->fillAliases($region, $result);
+        $this->fillTranslations($region, $names['translations']);
+        $this->fillAliases($region, $result, 'region', $result->region);
 
         return $region;
     }
@@ -228,27 +268,29 @@ class AddressImporter extends Component
             return null;
         }
 
-        $city = $this->findCity($result->city, $country, $region);
+        $city = $this->findCity($result->city, $country, $region, $result);
 
         if ($city !== null) {
-            $this->fillCoordinates($city, $result);
-            $this->fillEnglishName($city, $result);
-            $this->fillAliases($city, $result);
+            $this->fillLevel($city, $result, 'city', $result->city);
 
             return $city;
         }
 
+        // Центр города, а не дом, рядом с которым стоял курсор.
+        $names = $this->levelNames(
+            $result,
+            'city',
+            $result->city,
+            trim($result->city . ', ' . (string) $result->region . ', ' . (string) $result->country)
+        );
+
         $city = new City();
         $city->country_id = $country !== null ? $country->id : null;
         $city->region_id = $region !== null ? $region->id : null;
-        $city->name = $result->city;
+        $city->name = $names['name'];
         $city->type = City::TYPE_CITY;
-
-        // Центр города, а не дом, рядом с которым стоял курсор.
-        $point = $this->pointOf(trim($result->city . ', ' . (string) $result->region . ', ' . (string) $result->country), $result, 'city');
-
-        $city->latitude = $point[0];
-        $city->longitude = $point[1];
+        $city->latitude = $names['point'][0];
+        $city->longitude = $names['point'][1];
 
         if ($result->postalCode !== null) {
             $city->postal_code = $result->postalCode;
@@ -263,10 +305,8 @@ class AddressImporter extends Component
 
         $created[] = 'city:' . $city->id;
 
-        // у новой записи перевод названия тоже сразу заполняем — иначе
-        // колонка остаётся пустой до ручной правки в админке
-        $this->fillEnglishName($city, $result);
-        $this->fillAliases($city, $result);
+        $this->fillTranslations($city, $names['translations']);
+        $this->fillAliases($city, $result, 'city', $result->city);
 
         return $city;
     }
@@ -284,18 +324,26 @@ class AddressImporter extends Component
             return null;
         }
 
-        $street = Street::find()
-            ->whereCity($city->id)
-            ->andWhere(['like', 'name', trim($result->street)])
-            ->one();
+        $street = $this->findLevel(
+            Street::find()->whereCity($city->id),
+            $result,
+            'street',
+            $result->street
+        );
 
         if ($street !== null) {
+            $this->fillLevel($street, $result, 'street', $result->street);
+
             return $street;
         }
 
+        // Улица — это и есть точка клика: координаты берём как есть,
+        // отдельный запрос за центром улицы не нужен.
+        $names = $this->levelNames($result, 'street', $result->street);
+
         $street = new Street();
         $street->city_id = $city->id;
-        $street->name = $result->street;
+        $street->name = $names['name'];
         $street->type = $this->detectStreetType($result->street);
         $street->is_active = true;
 
@@ -305,7 +353,8 @@ class AddressImporter extends Component
 
         $created[] = 'street:' . $street->id;
 
-        $this->fillAliases($street, $result);
+        $this->fillTranslations($street, $names['translations']);
+        $this->fillAliases($street, $result, 'street', $result->street);
 
         return $street;
     }
@@ -330,8 +379,6 @@ class AddressImporter extends Component
 
         if ($house !== null) {
             $this->fillCoordinates($house, $result);
-            $this->fillEnglishName($house, $result);
-            $this->fillAliases($house, $result);
 
             return $house;
         }
@@ -353,16 +400,491 @@ class AddressImporter extends Component
         return $house;
     }
 
+    /* --------------------------- названия и языки --------------------------- */
+
+    /**
+     * Название уровня на всех языках и координаты центра.
+     *
+     * Один запрос к геокодеру на уровень — тот же, что раньше делался
+     * только за координатами ([[pointOf()]]). Из его ответа берётся:
+     *
+     *   - `name`      английское название для системной колонки;
+     *   - `name:ru`   русское и любые другие языки — во вкладки перевода;
+     *   - `lat`/`lon` центр объекта, если координат точки не хватает.
+     *
+     * Если английского названия в OSM нет, `name` остаётся исходным
+     * значением: пустая системная колонка хуже, чем название на языке
+     * записи — администратор видит его вкладкой EN и поправит.
+     *
+     * @param GeocodeResult $result
+     * @param string        $level        country|region|city|street
+     * @param string|null   $fallback     название из `address`
+     * @param string|null   $search       запрос для поиска центра объекта
+     *
+     * @return array{name: string, translations: array<string, string>, point: array{0: float|null, 1: float|null}}
+     */
+    protected function levelNames(GeocodeResult $result, $level, $fallback, $search = null)
+    {
+        $fallback = trim((string) $fallback);
+
+        $out = [
+            'name' => $fallback,
+            'translations' => [],
+            'point' => [$result->latitude, $result->longitude],
+        ];
+
+        /*
+         * `namedetails` исходного ответа описывает один объект — чаще
+         * всего улицу или город, а не страну. Берём их, только когда
+         * название совпало с уровнем.
+         */
+        $out['translations'] = $this->translationsOf($result, $fallback);
+
+        // Улица — точка клика: за её центром в сервис не ходим.
+        if ($level === 'street') {
+            return $out;
+        }
+
+        $found = $this->lookup($result, $level, $search !== null ? $search : $fallback);
+
+        if ($found === null) {
+            return $out;
+        }
+
+        // `address` найденного объекта — на языке системной колонки:
+        // он заполнен, когда `accept-language` начинается с английского
+        $english = trim((string) ($found['name'] ?? ''));
+
+        if ($english !== '' && Transliterator::isLatin($english)) {
+            $out['name'] = $english;
+        }
+
+        /*
+         * Результат отдельного поиска относится к запрошенному объекту
+         * по определению — сверять его с `address` не нужно и вредно:
+         * у страны в `namedetails` сотни языков, и случайное совпадение
+         * вроде «ak => Russia» пропустило бы их все.
+         */
+        $out['translations'] = array_merge(
+            $out['translations'],
+            $this->translationsOf($found, null)
+        );
+
+        if ($found['latitude'] !== null && $found['longitude'] !== null) {
+            $out['point'] = [$found['latitude'], $found['longitude']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Найти объект уровня в геокодере и вернуть его названия.
+     *
+     * @param GeocodeResult $result
+     * @param string        $level
+     * @param string|null   $query
+     *
+     * @return array{name: string|null, translations: array<string, string>, latitude: float|null, longitude: float|null}|null
+     */
+    protected function lookup(GeocodeResult $result, $level, $query)
+    {
+        $query = trim((string) $query);
+
+        if ($query === '') {
+            return null;
+        }
+
+        try {
+            $geocoder = $this->getGeocoder();
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if (!$geocoder->isEnabled()) {
+            return null;
+        }
+
+        // Просьба указать уровень: без неё «Россия» может найтись как
+        // населённый пункт, и страна получит его координаты.
+        $found = $geocoder->geocode($query, ['limit' => 1, 'level' => $level]);
+
+        if ($found === [] || !$found[0] instanceof GeocodeResult) {
+            return null;
+        }
+
+        return $this->namesOf($found[0]);
+    }
+
+    /**
+     * Название и переводы из ответа геокодера.
+     *
+     * `GeocodeResult::translations` содержит `source` (тег `name` без
+     * языка) и `name:xx`. Английское название приходит как `name:en`,
+     * если OSM его знает; иначе `source` — уже на языке запроса, то есть
+     * английском ([[NominatimGeocoder::acceptLanguage()]] ставит его
+     * первым).
+     *
+     * @param GeocodeResult $result
+     *
+     * @return array{name: string|null, translations: array<string, string>, latitude: float|null, longitude: float|null}
+     */
+    protected function namesOf(GeocodeResult $result)
+    {
+        $translations = [];
+        $source = null;
+
+        foreach ((array) $result->translations as $language => $value) {
+            $language = strtolower(trim((string) $language));
+            $value = trim((string) $value);
+
+            if ($language === '' || $value === '') {
+                continue;
+            }
+
+            if ($language === 'source') {
+                $source = $value;
+
+                continue;
+            }
+
+            // «en-US» → «en», «be-tarask» оставляем как есть
+            $short = (string) (preg_split('/[-_]/', $language)[0] ?: $language);
+            $translations[$short] = $value;
+        }
+
+        $english = $translations[$this->baseLanguage] ?? $source;
+
+        return [
+            'name' => $english !== null ? trim((string) $english) : null,
+            'translations' => $translations,
+            'latitude' => $result->latitude,
+            'longitude' => $result->longitude,
+        ];
+    }
+
+    /**
+     * Переводы названия, относящиеся к этому уровню.
+     *
+     * `namedetails` описывает один объект (чаще всего улицу или город),
+     * а метод зовут для всех уровней сразу. «Almaty» — перевод города
+     * Алматы, а не страны Казахстан. Признак «свой»: какое-то из
+     * значений совпадает с исходным названием уровня.
+     *
+     * `$fallback === null` — переводы принадлежат объекту по определению
+     * (результат отдельного поиска), фильтровать не нужно.
+     *
+     * @param GeocodeResult|array{translations?: array<string, string>} $result
+     * @param string|null                                               $fallback
+     *
+     * @return array<string, string>
+     */
+    protected function translationsOf($result, $fallback)
+    {
+        $fallback = $fallback !== null ? trim((string) $fallback) : null;
+
+        $translations = [];
+
+        $source = $result instanceof GeocodeResult ? $result->translations : ($result['translations'] ?? []);
+
+        foreach ((array) $source as $language => $value) {
+            $language = strtolower(trim((string) $language));
+            $value = trim((string) $value);
+
+            if ($language === '' || $language === 'source' || $value === '') {
+                continue;
+            }
+
+            $short = (string) (preg_split('/[-_]/', $language)[0] ?: $language);
+            $translations[$short] = $value;
+        }
+
+        if ($translations === [] || $fallback === null) {
+            return $translations;
+        }
+
+        if ($fallback === '') {
+            return [];
+        }
+
+        foreach ($translations as $value) {
+            if ($value === $fallback) {
+                return $translations;
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * Дописать всё, что нужно существующей записи: координаты, `name`
+     * на английском и переводы.
+     *
+     * @param GeoModel      $model
+     * @param GeocodeResult $result
+     * @param string        $level
+     * @param string|null   $fallback
+     *
+     * @return void
+     */
+    protected function fillLevel($model, GeocodeResult $result, $level, $fallback)
+    {
+        $this->fillCoordinates($model, $result);
+
+        $name = trim((string) $model->getAttribute('name'));
+
+        if ($name === '') {
+            return;
+        }
+
+        // Название записи уже английское — переводы берём из того же
+        // ответа, что пришёл вместе с адресом.
+        if (Transliterator::isLatin($name)) {
+            $this->fillTranslations($model, $this->translationsOf($result, $fallback));
+
+            return;
+        }
+
+        // В колонке не латиница: запись завели до перехода на модель
+        // «name — английский». Дотягиваем английское название и переводы.
+        $names = $this->levelNames($result, $level, $name, $this->searchOf($result, $level));
+
+        if (Transliterator::isLatin($names['name'])) {
+            $model->setAttribute('name', $names['name']);
+            $model->save(false);
+        }
+
+        $this->fillTranslations($model, $names['translations']);
+
+        if ($names['translations'] === [] && !Transliterator::isLatin((string) $model->getAttribute('name'))) {
+            // прежнее значение — русское, оно и есть перевод
+            $this->fillTranslations($model, [$this->uiLanguage() => $name]);
+        }
+    }
+
+    /**
+     * Запрос на поиск центра объекта уровня.
+     *
+     * @param GeocodeResult $result
+     * @param string        $level
+     *
+     * @return string|null
+     */
+    protected function searchOf(GeocodeResult $result, $level)
+    {
+        switch ($level) {
+            case 'country':
+                return $result->country;
+            case 'region':
+                return trim((string) $result->region . ', ' . (string) $result->country);
+            case 'city':
+                return trim((string) $result->city . ', ' . (string) $result->region . ', ' . (string) $result->country);
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Записать переводы названия во вкладки.
+     *
+     * Язык системной колонки в переводах не дублируется: он и так в
+     * `name`. Существующий перевод не перезаписывается — администратор
+     * мог поправить название руками, и импорт не должен затирать правку.
+     *
+     * @param GeoModel              $model
+     * @param array<string, string> $translations
+     *
+     * @return int сколько переводов записано
+     */
+    protected function fillTranslations($model, array $translations)
+    {
+        if ($translations === []) {
+            return 0;
+        }
+
+        $entity = $this->entityOf($model);
+
+        if ($entity === null || $model->getPrimaryKey() === null) {
+            return 0;
+        }
+
+        $base = $this->baseLanguage();
+        $allowed = $this->languages();
+        $values = [];
+
+        foreach ($translations as $language => $value) {
+            $language = strtolower(trim((string) $language));
+            $value = trim((string) $value);
+
+            if ($language === '' || $value === '' || $language === $base) {
+                continue;
+            }
+
+            // лишние языки не засоряют таблицу: вкладок для них нет
+            if ($allowed !== [] && !in_array($language, $allowed, true)) {
+                continue;
+            }
+
+            $values[$language] = $value;
+        }
+
+        if ($values === []) {
+            return 0;
+        }
+
+        // существующие переводы не трогаем
+        $existing = Alias::nameTranslations($entity, (int) $model->getPrimaryKey());
+
+        foreach (array_keys($values) as $language) {
+            if (isset($existing[$language]) && trim((string) $existing[$language]) !== '') {
+                unset($values[$language]);
+            }
+        }
+
+        if ($values === []) {
+            return 0;
+        }
+
+        Alias::replaceNameTranslations($entity, (int) $model->getPrimaryKey(), $values, $base);
+
+        return count($values);
+    }
+
+    /**
+     * Найти существующую запись уровня по названию на любом языке.
+     *
+     * `$result->region` приходит на языке запроса, а `name` в справочнике
+     * английское. Поиск только по одной колонке промахнётся и создаст
+     * дубль «Московская область» рядом с «Moscow Oblast».
+     *
+     * @param ActiveQuery   $query
+     * @param GeocodeResult $result
+     * @param string        $level
+     * @param string|null   $name
+     *
+     * @return ActiveRecord|null
+     */
+    protected function findLevel(ActiveQuery $query, GeocodeResult $result, $level, $name)
+    {
+        $name = trim((string) $name);
+
+        if ($name === '') {
+            return null;
+        }
+
+        // 1. точное совпадение по `name` — частый случай, JOIN не нужен
+        $found = (clone $query)->andWhere(['like', 'name', $name])->one();
+
+        if ($found !== null) {
+            return $found;
+        }
+
+        // 2. `name` на английском: «Московская область» → «Moscow Oblast»
+        $english = $this->englishName($result, $level, $name);
+
+        if ($english !== null && $english !== $name) {
+            $found = (clone $query)->andWhere(['like', 'name', $english])->one();
+
+            if ($found !== null) {
+                return $found;
+            }
+        }
+
+        // 3. перевод: русское название из OSM против английского `name`
+        $modelClass = $query->modelClass;
+        $entity = (string) $modelClass::aliasEntity();
+
+        if ($entity !== '') {
+            // `{{%...}}` Yii разворачивает только в FROM/JOIN, внутри сырого
+            // условия нужен готовый квотированный идентификатор
+            $table = $this->db()->quoteTableName($modelClass::tableName());
+
+            foreach ($this->variantsOf($result, $level, $name) as $variant) {
+                $candidate = (clone $query)
+                    ->innerJoin(
+                        ['na' => TableNameHelper::quoted(TableNameHelper::ALIAS)],
+                        'na.entity_id = ' . $table . '.id'
+                        . ' AND na.entity = ' . $this->db()->quoteValue($entity)
+                        . " AND na.source = 'name'"
+                    )
+                    ->andWhere(['na.name' => $variant])
+                    ->one();
+
+                if ($candidate !== null) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Возможные написания названия для поиска.
+     *
+     * @param GeocodeResult $result
+     * @param string        $level
+     * @param string        $name
+     *
+     * @return string[]
+     */
+    protected function variantsOf(GeocodeResult $result, $level, $name)
+    {
+        $variants = [$name];
+
+        foreach ($this->translationsOf($result, $name) as $value) {
+            $variants[] = $value;
+        }
+
+        // транслит: «Московская область» → «Moskovskaya oblast». Точного
+        // совпадения с `name` не даст, но закроет случай, когда запись
+        // завели вручную без переводов.
+        if (!Transliterator::isLatin($name)) {
+            $variants[] = Transliterator::toLatin($name);
+        }
+
+        return array_values(array_unique(array_filter($variants)));
+    }
+
+    /**
+     * Английское название уровня.
+     *
+     * Сперва `name:en` из того же ответа; если его нет — отдельный
+     * запрос на языке системной колонки ([[lookup()]]).
+     *
+     * @param GeocodeResult $result
+     * @param string        $level
+     * @param string        $name
+     *
+     * @return string|null
+     */
+    protected function englishName(GeocodeResult $result, $level, $name)
+    {
+        $translations = $this->translationsOf($result, $name);
+
+        $english = trim((string) ($translations[$this->baseLanguage()] ?? ''));
+
+        if ($english !== '') {
+            return $english;
+        }
+
+        $found = $this->lookup($result, $level, $this->searchOf($result, $level));
+
+        return $found['name'] ?? null;
+    }
+
+    /* ------------------------------ прочее ------------------------------ */
+
     /**
      * Найти город по названию в пределах страны/региона.
      *
-     * @param string       $name
-     * @param Country|null $country
-     * @param Region|null  $region
+     * @param string             $name
+     * @param Country|null       $country
+     * @param Region|null        $region
+     * @param GeocodeResult|null $result  ответ геокодера, если есть
      *
      * @return City|null
      */
-    public function findCity($name, ?Country $country = null, ?Region $region = null)
+    public function findCity($name, ?Country $country = null, ?Region $region = null, ?GeocodeResult $result = null)
     {
         $query = City::find()->whereTerm($name)->active();
 
@@ -376,6 +898,20 @@ class AddressImporter extends Component
 
         if ($city !== null) {
             return $city;
+        }
+
+        // перевод или английское написание: «Москва» против `name` Moscow
+        if ($result !== null) {
+            $city = $this->findLevel(
+                City::find()->active(),
+                $result,
+                'city',
+                $name
+            );
+
+            if ($city !== null) {
+                return $city;
+            }
         }
 
         // синоним: «Питер» → Санкт-Петербург
@@ -397,9 +933,9 @@ class AddressImporter extends Component
      * «Екатеринбург», то в следующий раз этот ввод уже не потребует
      * внешнего сервиса.
      *
-     * @param string   $entity
-     * @param int      $entityId
-     * @param string   $name
+     * @param string      $entity
+     * @param int         $entityId
+     * @param string      $name
      * @param string|null $language
      *
      * @return bool
@@ -416,90 +952,9 @@ class AddressImporter extends Component
     }
 
     /**
-     * Записать перевод названия из OSM (`name:en`) — как перевод, а не
-     * в колонку.
-     *
-     * Колонки `name_en` в модуле больше нет: перевод живёт в `geo_alias`
-     * со `source = 'name'`, ровно там, куда пишет вкладка языка в админке.
-     * Так импортированное английское название видно и в форме, и в поиске,
-     * а не лежит в отдельном поле, которое никто не заполняет.
-     *
-     * Уже существующий перевод не перезаписывается: администратор мог
-     * поправить название руками, и импорт не должен затирать правку.
-     *
-     * @param \yii\db\ActiveRecord $model
-     * @param GeocodeResult         $result
-     *
-     * @return void
-     */
-    protected function fillEnglishName($model, GeocodeResult $result)
-    {
-        $entity = $this->entityOf($model);
-
-        if ($entity === null || $model->getPrimaryKey() === null) {
-            return;
-        }
-
-        /*
-         * `namedetails` относится к объекту, который нашёл геокодер
-         * (чаще всего это улица или город), а метод зовут для всех
-         * уровней сразу. «Almaty» — перевод города Алматы, а не страны
-         * Казахстан: берём перевод только когда он совпадает с
-         * названием самого объекта.
-         */
-        $source = $result->translations['source'] ?? null;
-        $name = trim((string) $model->getAttribute('name'));
-
-        if ($source !== null && $source !== '' && $name !== '' && $source !== $name) {
-            return;
-        }
-
-        $english = trim((string) ($result->translations['en'] ?? ''));
-
-        /*
-         * Английское название — в системную колонку `name`: она и есть
-         * «английский по умолчанию». Остальные языки из `namedetails`
-         * уходят переводами, чтобы вкладки RU/DE/ES заполнились сами.
-         */
-        if ($english !== '' && $name !== $english) {
-            $model->setAttribute('name', $english);
-            $model->save(false);
-        }
-
-        $module = \vyiiw\geo\Module::instance();
-        $baseLanguage = $module !== null ? $module->dataLanguage() : 'en';
-
-        $translations = [];
-
-        foreach ((array) $result->translations as $language => $value) {
-            $language = strtolower(trim((string) $language));
-            $value = trim((string) $value);
-
-            if ($language === '' || $language === 'source' || $value === '') {
-                continue;
-            }
-
-            // «en-US» → «en» и т. п.
-            $short = preg_split('/[-_]/', $language)[0] ?: $language;
-            $language = (string) $short;
-
-            // язык системной колонки в переводах не дублируется
-            if ($language === $baseLanguage) {
-                continue;
-            }
-
-            $translations[$language] = $value;
-        }
-
-        if ($translations !== []) {
-            Alias::replaceNameTranslations($entity, (int) $model->getPrimaryKey(), $translations, $baseLanguage);
-        }
-    }
-
-    /**
      * Сущность `geo_alias` для модели записи.
      *
-     * @param \yii\db\ActiveRecord $model
+     * @param ActiveRecord $model
      *
      * @return string|null
      */
@@ -509,7 +964,9 @@ class AddressImporter extends Component
             return null;
         }
 
-        return $model::aliasEntity();
+        $entity = $model::aliasEntity();
+
+        return $entity !== null && $entity !== '' ? (string) $entity : null;
     }
 
     /**
@@ -517,53 +974,63 @@ class AddressImporter extends Component
      *
      * Берутся только те, что относятся к этому уровню: `namedetails`
      * описывает один объект (обычно город или улицу), а метод зовут для
-     * страны, региона, города и улицы сразу. Как и с переводом названия,
-     * сверяемся с исходным названием: «Almaty» — перевод города Алматы,
-     * а не страны Казахстан.
-     *
-     * Что попадает в синонимы:
-     *
-     *   alt_name        «Мск», «Питер»           (языка нет)
-     *   old_name        «Ленинград», «Алма-Ата»  (языка нет)
-     *   official_name   «город федерального значения …»
-     *   int_name        «Alma-Ata»
-     *   name:en         «Almaty»                 (язык en)
-     *   name:xx         прочие языки
-     *
-     * Основное название в синонимы не попадает: его и так находит
-     * обычный `LIKE` по `name`.
+     * страны, региона, города и улицы сразу.
      *
      * @param GeoModel      $model
      * @param GeocodeResult $result
+     * @param string        $level
+     * @param string|null   $fallback
      *
      * @return int сколько синонимов добавлено
      */
-    protected function fillAliases($model, GeocodeResult $result)
+    protected function fillAliases($model, GeocodeResult $result, $level = null, $fallback = null)
     {
         if ($result->aliases === []) {
             return 0;
         }
 
-        $name = trim((string) $model->getAttribute('name'));
+        if ($level !== null) {
+            // синонимы относятся к объекту, чьё название совпадает с тем,
+            // что вернул геокодер
+            $fallback = trim((string) $fallback);
 
-        // синонимы относятся к объекту, чьё название совпадает с тем,
-        // что вернул геокодер
-        $source = $result->translations['source']
-            ?? $result->city
-            ?? $result->region
-            ?? $result->country;
+            if ($fallback !== '' && !$this->belongsToLevel($result, $fallback)) {
+                return 0;
+            }
+        }
 
-        if ($name !== '' && $source !== null && $source !== '' && $source !== $name) {
+        $entity = $this->entityOf($model);
+
+        if ($entity === null || $model->getPrimaryKey() === null) {
             return 0;
         }
 
-        $entity = $model::aliasEntity();
+        return Alias::sync(
+            $entity,
+            (int) $model->getPrimaryKey(),
+            $result->aliases,
+            null,
+            Alias::SOURCE_OSM
+        );
+    }
 
-        if ($entity === null || $model->id === null) {
-            return 0;
+    /**
+     * Относится ли `namedetails` к этому уровню.
+     *
+     * @param GeocodeResult $result
+     * @param string        $name
+     *
+     * @return bool
+     */
+    protected function belongsToLevel(GeocodeResult $result, $name)
+    {
+        if ($this->translationsOf($result, $name) !== []) {
+            return true;
         }
 
-        return Alias::sync($entity, (int) $model->id, $result->aliases, null, Alias::SOURCE_OSM);
+        $source = trim((string) ($result->translations['source'] ?? ''));
+
+        return $source === '' || $source === $name;
     }
 
     /**
@@ -583,24 +1050,37 @@ class AddressImporter extends Component
             return;
         }
 
-        // Улица и дом — это и есть точка клика, для них координаты верны.
+        // У модели нет координат (улица их не хранит) — писать некуда
+        if (!$model->hasAttribute('latitude') || !$model->hasAttribute('longitude')) {
+            return;
+        }
+
+        // Дом — это и есть точка клика, для него координаты верны.
         // Стране, региону и городу так подставлять нельзя: получится, что
         // Москва стоит в том дворе, где администратор щёлкнул мышью.
         $level = null;
 
-        if ($model instanceof Country) $level = 'country';
-        elseif ($model instanceof Region) $level = 'region';
-        elseif ($model instanceof City) $level = 'city';
-
-        $query = null;
-
-        if ($level !== null && $model->getAttribute('name')) {
-            $query = (string) $model->getAttribute('name');
+        if ($model instanceof Country) {
+            $level = 'country';
+        } elseif ($model instanceof Region) {
+            $level = 'region';
+        } elseif ($model instanceof City) {
+            $level = 'city';
         }
 
-        $point = $query !== null
-            ? $this->pointOf($query, $result, $level)
-            : [$result->latitude, $result->longitude];
+        $point = [$result->latitude, $result->longitude];
+
+        if ($level !== null) {
+            $name = trim((string) $model->getAttribute('name'));
+
+            if ($name !== '') {
+                $found = $this->lookup($result, $level, $this->searchOf($result, $level));
+
+                if ($found !== null && $found['latitude'] !== null && $found['longitude'] !== null) {
+                    $point = [$found['latitude'], $found['longitude']];
+                }
+            }
+        }
 
         $changed = false;
 
@@ -620,63 +1100,53 @@ class AddressImporter extends Component
     }
 
     /**
-     * Координаты самого объекта, а не точки, где кликнули.
-     *
-     * Спрашиваем геокодер ещё раз, уже по названию: «Россия» или
-     * «Екатеринбург». Если сервис недоступен или ничего не нашёл —
-     * отдаём точку клика, чтобы запись не осталась без координат вовсе.
-     *
-     * @param string        $query
-     * @param GeocodeResult $result
-     *
-     * @return array{0: float|null, 1: float|null}
-     */
-    protected function pointOf($query, GeocodeResult $result, $level = null)
-    {
-        $query = trim((string) $query);
-
-        if ($query === '') {
-            return [$result->latitude, $result->longitude];
-        }
-
-        try {
-            $geocoder = $this->getGeocoder();
-        } catch (\Throwable $e) {
-            return [$result->latitude, $result->longitude];
-        }
-
-        if (!$geocoder->isEnabled()) {
-            return [$result->latitude, $result->longitude];
-        }
-
-        // Просьба указать уровень: без неё «Россия» может найтись как
-        // населённый пункт, и страна получит его координаты.
-        $options = ['limit' => 1];
-
-        if ($level !== null) {
-            $options['level'] = $level;
-        }
-
-        $found = $geocoder->geocode($query, $options);
-
-        if ($found === [] || !$found[0] instanceof GeocodeResult) {
-            return [$result->latitude, $result->longitude];
-        }
-
-        if ($found[0]->latitude === null || $found[0]->longitude === null) {
-            return [$result->latitude, $result->longitude];
-        }
-
-        return [$found[0]->latitude, $found[0]->longitude];
-    }
-
-    /**
      * @return GeocoderInterface
      * @throws InvalidConfigException
      */
     protected function getGeocoder()
     {
         return Yii::createObject(GeocoderInterface::class);
+    }
+
+    /**
+     * Язык системной колонки `name`.
+     *
+     * @return string
+     */
+    protected function baseLanguage()
+    {
+        return strtolower(trim((string) $this->baseLanguage)) !== ''
+            ? strtolower(trim((string) $this->baseLanguage))
+            : 'en';
+    }
+
+    /**
+     * Языки вкладок: из настройки импортёра или из модуля.
+     *
+     * @return string[]
+     */
+    protected function languages()
+    {
+        if (is_array($this->languages) && $this->languages !== []) {
+            return array_values(array_filter(array_map('strval', $this->languages)));
+        }
+
+        $module = \vyiiw\geo\Module::instance();
+
+        return $module !== null ? $module->languages() : [];
+    }
+
+    /**
+     * Язык интерфейса — для сохранения исходного написания переводом.
+     *
+     * @return string
+     */
+    protected function uiLanguage()
+    {
+        $language = defined('Yii::$app') && Yii::$app !== null ? (string) Yii::$app->language : 'en';
+        $short = (string) (preg_split('/[-_]/', $language)[0] ?: $language);
+
+        return $short !== '' ? $short : 'en';
     }
 
     /**

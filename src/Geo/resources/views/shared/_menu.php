@@ -26,6 +26,11 @@ $current = preg_replace('#^admin/#', '', $current);
 // id контроллера у нас — 'country', 'region', ... (класс в Controller\admin)
 $items = [
     [
+        'label' => Yii::t('geo', 'Continents'),
+        'url' => GeoUrl::to(['continent/index']),
+        'active' => $current === 'continent',
+    ],
+    [
         'label' => Yii::t('geo', 'Countries'),
         'url' => GeoUrl::to(['country/index']),
         'active' => $current === 'country',

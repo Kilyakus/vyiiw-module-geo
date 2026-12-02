@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="South America">
+  <title>South America</title>
+  <g fill="none" stroke="#4a9e6f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M24 8c6-1 12 2 14 8 2 5 0 10-2 15-2 6-3 13-7 18-2 3-5 3-6 0-2-5-1-11-3-16"/>
+    <path d="M20 33c-2-4-2-9 0-13 2-4 6-6 8-4"/>
+    <path d="M29 49c2 3 2 7 0 9-1 2-4 1-4-1"/>
+    <path d="M36 24c3 0 5 2 5 5 0 2-2 4-4 3"/>
+    <path d="M12 22c1-2 3-2 4 0 1 2 0 4-2 4"/>
+  </g>
+</svg>

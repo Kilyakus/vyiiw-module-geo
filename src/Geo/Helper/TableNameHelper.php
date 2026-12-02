@@ -43,6 +43,14 @@ class TableNameHelper
     public const CITY_ASSIGN = 'geo_city_assign';
 
     /**
+     * Кэш границ объектов для карты в форме.
+     *
+     * Не сущность справочника: служебная таблица, которую наполняет
+     * [[\vyiiw\geo\Service\MapBounds]] ответами OpenStreetMap.
+     */
+    public const MAP_BOUNDS = 'geo_map_bounds';
+
+    /**
      * Приставка модуля.
      *
      * @return string|null null — взять приставку у компонента `db`
@@ -121,6 +129,7 @@ class TableNameHelper
             'place' => self::PLACE,
             'alias' => self::ALIAS,
             'cityAssign' => self::CITY_ASSIGN,
+            'mapBounds' => self::MAP_BOUNDS,
         ];
     }
 
