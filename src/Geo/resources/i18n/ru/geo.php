@@ -208,6 +208,7 @@ return [
 'Clear point' => 'Сбросить точку',
 'Unknown continent.' => 'Неизвестный континент.',
 'Unknown asset.' => 'Неизвестный файл ресурсов.',
+'Continents are fixed: only name translations are edited.' => 'Континенты заданы справочником: правятся только переводы названий.',
 'The type comes from OpenStreetMap: it decides where the record sits in the tree.' => 'Тип приходит из OpenStreetMap и определяет место записи в дереве адресов.',
 'The sort order is set automatically: imported records keep zero.' => 'Порядок сортировки задаётся автоматически: у импортированных записей он нулевой.',
 'The code links the record to OpenStreetMap and cannot be changed after saving.' => 'Код связывает запись с OpenStreetMap и не меняется после сохранения.',

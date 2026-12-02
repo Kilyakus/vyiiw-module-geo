@@ -15,6 +15,7 @@ use vyiiw\geo\Controller\BaseController;
 use vyiiw\geo\Data\Continents;
 use vyiiw\geo\Model\Alias;
 use vyiiw\geo\Model\Country;
+use vyiiw\geo\Search\ContinentSearch;
 use Yii;
 
 /**
@@ -37,7 +38,8 @@ use Yii;
  * ---------------------------------------------------------------------------
  * Разделы страницы
  * ---------------------------------------------------------------------------
- *  - список: карточки с иконкой материка и числом стран;
+ *  - список: GridView, как у остальных справочников, — код, иконка,
+ *    название, переводы, число стран;
  *  - карточка: иконка, название, границы, страны континента;
  *  - форма: только переводы.
  *
@@ -70,39 +72,11 @@ class ContinentController extends BaseController
      */
     public function actionIndex()
     {
-        /*
-         * `indexBy()->column()` здесь не годится: `column()` возвращает
-         * первый столбец и теряет ключи группировки. Собираем вручную —
-         * запись одна, строк не больше семи.
-         */
-        $rows = (new \yii\db\Query())
-            ->select(['continent', 'total' => 'COUNT(*)'])
-            ->from($this->db()->quoteTableName(Country::tableName()))
-            ->where(['not', ['continent' => null]])
-            ->groupBy('continent')
-            ->all($this->db());
-
-        $counts = [];
-
-        foreach ($rows as $row) {
-            $counts[strtoupper((string) $row['continent'])] = (int) $row['total'];
-        }
-
-        $translations = $this->allTranslations();
-
-        $items = [];
-
-        foreach (Continents::list() as $code => $label) {
-            $items[] = [
-                'code' => $code,
-                'name' => $label,
-                'translations' => $translations[$code] ?? [],
-                'countries' => (int) ($counts[$code] ?? 0),
-            ];
-        }
+        $searchModel = new ContinentSearch();
 
         return $this->render('index', [
-            'items' => $items,
+            'searchModel' => $searchModel,
+            'dataProvider' => $searchModel->search(Yii::$app->request->queryParams),
         ]);
     }
 
