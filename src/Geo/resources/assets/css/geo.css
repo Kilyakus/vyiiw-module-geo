@@ -79,80 +79,104 @@
 }
 
 /* ---------------------------------------------------------------------
- * Точки-маркеры с флагами (карточка континента).
+ * Метки стран (карточка континента).
  *
- * Кружок 22 px с флагом внутри: сам флаг 16×12, белая обводка держит
- * контраст на любой подложке, тень отделяет от карты. Маркер — ссылка на
- * страницу страны, поэтому курсор и подсветка как у ссылки.
+ * Метка — не кружок, а «капля»: круглое тело с флагом и остриё внизу,
+ * которое указывает на координату. Так метка не закрывает то место, к
+ * которому относится, и читается как булавка на карте.
+ *
+ * Флаг внутри — квадрат 1:1, обрезанный по кругу. Файлы флагов имеют
+ * соотношение 4:3, и прямоугольник в круглом медальоне выглядел бы
+ * вставкой; `object-fit: cover` растягивает флаг на квадрат с
+ * сохранением пропорций и обрезает края, а не сплющивает.
  * --------------------------------------------------------------------- */
 
 .geo-map-pins {
     position: absolute;
     inset: 0;
-    /* слой не перехватывает перетаскивание карты — только сами маркеры */
+    /* слой не перехватывает перетаскивание карты — только сами метки */
     pointer-events: none;
 }
 
 .geo-map-pin {
     position: absolute;
-    width: 30px;
-    height: 30px;
-    /* точка координаты — центр маркера, а не левый верхний угол */
-    margin: -15px 0 0 -15px;
+    /* тело 34 px + остриё 8 px */
+    width: 34px;
+    height: 42px;
+    /* на координате стоит остриё, а не центр кружка */
+    margin: -42px 0 0 -17px;
     pointer-events: auto;
 }
 
-.geo-map-pin-link,
-.geo-map-pin-body {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    background: #fff;
-    border: 2px solid rgba(15, 23, 42, .55);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, .35);
-    overflow: hidden;
-    text-decoration: none;
+/* Остриё. Треугольник начинается на 5 px внутри тела: стык прячется
+   под кругом, иначе между телом и остриём виден шов. Ширина 20 px при
+   теле 32 px — остриё читается как продолжение капли, а не как игла. */
+.geo-map-pin::after {
+    content: "";
+    position: absolute;
+    top: 27px;
+    left: 50%;
+    margin-left: -10px;
+    width: 0;
+    height: 0;
+    border-left: 10px solid transparent;
+    border-right: 10px solid transparent;
+    border-top: 15px solid #fff;
+    filter: drop-shadow(0 2px 2px rgba(15, 23, 42, .35));
 }
 
 .geo-map-pin-link {
+    position: relative;
+    display: block;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .45);
     transition: transform .12s ease, box-shadow .12s ease;
+    /* тень тела ложится поверх острия */
+    z-index: 1;
+    text-decoration: none;
 }
 
 .geo-map-pin-link:hover,
 .geo-map-pin-link:focus-visible {
-    transform: scale(1.18);
-    box-shadow: 0 3px 10px rgba(15, 23, 42, .45);
-    z-index: 2;
+    transform: scale(1.12);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, .5);
 }
 
+/* белое кольцо вокруг флага */
+.geo-map-pin-body {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 2.5px;
+    border-radius: 50%;
+    background: #fff;
+    box-sizing: border-box;
+}
+
+/* метка без ссылки: тело — прямой потомок */
+.geo-map-pin > .geo-map-pin-body {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    z-index: 1;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .45);
+}
+
+/* флаг: квадрат 1:1, обрезан по кругу */
 .geo-map-pin-flag {
-    width: 20px;
-    height: 15px;
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: 50%;
+    background: #fff;
 }
 
-/* Маркер выбранной записи стоит выше точек стран — иначе его
+/* Метка выбранной записи стоит выше меток стран — иначе его
    перекрывает соседний флажок. */
 .geo-map-marker {
     z-index: 3;
-}
-
-/* Список стран в карточке континента: ссылки-кнопки, которые
-   подсвечиваются целиком. У BS5 btn-outline-secondary при наведении
-   меняется только заливка — для длинного списка этого мало. */
-.geo-country-list .btn:hover,
-.geo-country-list .btn:focus-visible {
-    background-color: var(--bs-primary, #0d6efd);
-    border-color: var(--bs-primary, #0d6efd);
-    color: #fff;
-}
-
-.geo-country-list .btn:hover .geo-flag,
-.geo-country-list .btn:focus-visible .geo-flag {
-    /* флаг инлайн-SVG, красим через filter не надо: он разноцветный */
-    opacity: 1;
 }
