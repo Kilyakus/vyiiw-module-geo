@@ -13,6 +13,7 @@
  * @var array<string, string> $translations
  * @var vyiiw\geo\Model\Country[] $countries
  * @var array|null $bounds
+ * @var array<int, array<string, mixed>> $markers
  */
 
 use vyiiw\geo\Helper\ContinentIcon;
@@ -82,19 +83,53 @@ $this->params['breadcrumbs'][] = $name;
     'level' => 'continent',
     'bounds' => $bounds,
     'editable' => false,
-    'height' => 460,
+    /*
+     * 560, а не 460 как в формах: на карточке континента поверх кадра
+     * лежат маркеры стран, и на 460 у Азии с 53 флагами кадр выходит на
+     * зум 1 — флаги сливаются. Разница в 100 px поднимает Азию на зум 2,
+     * а Европу на 3.
+     */
+    'height' => 560,
+    // страны континента точками с флагами: рамка показывает материк,
+    // а где какая страна — видно только по точкам
+    'markers' => $markers,
 ]) ?>
 
+<?php if ($markers !== []): ?>
+    <div class="form-text mb-2">
+        <?= Yii::t('geo', 'Each pin is a country: click a flag to open the country card.') ?>
+    </div>
+<?php endif; ?>
+
 <?php if ($countries !== []): ?>
-    <h5 class="mt-4"><?= Yii::t('geo', 'Countries') ?></h5>
-    <div class="d-flex flex-wrap gap-1">
+    <h5 class="mt-4">
+        <?= Yii::t('geo', 'Countries') ?>
+        <span class="text-body-secondary fw-normal small">(<?= count($countries) ?>)</span>
+    </h5>
+
+    <?php
+    /*
+     * Страны — ссылки, а не подписи: из карточки континента
+     * администратор идёт в карточку страны. Выглядят как кнопки,
+     * чтобы попадать под палец на планшете, и подсвечиваются при
+     * наведении, иначе список из 58 стран читается как текст.
+     */
+    ?>
+    <div class="d-flex flex-wrap gap-1 geo-country-list">
         <?php foreach ($countries as $country): ?>
             <?= Html::a(
                 Flag::html($country->code, ['width' => 20, 'height' => 15, 'class' => 'geo-flag rounded-sm']) . ' ' . Html::encode($country->getDisplayName()),
                 GeoUrl::to(['country/view', 'id' => $country->id]),
-                ['class' => 'btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2']
+                [
+                    'class' => 'btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2',
+                    'title' => Yii::t('geo', 'Open the country card'),
+                    'data-pjax' => '0',
+                ]
             ) ?>
         <?php endforeach; ?>
+    </div>
+    <div class="form-text">
+        <?= Yii::t('geo', 'Click a country to open its card.') ?>
     </div>
 <?php endif; ?>
 

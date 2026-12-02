@@ -105,6 +105,35 @@ class GeoMap extends Widget
     public $bounds;
 
     /**
+     * @var array<int, array<string, mixed>> точки поверх карты
+     *
+     * Формат одной точки:
+     *
+     *     [
+     *         'lat' => 55.75, 'lng' => 37.61,
+     *         'label' => 'Россия',           // подсказка
+     *         'flag' => 'RU',                // ISO-код: рисуем флаг
+     *         'url' => '/admin/geo/countries/191', // клик
+     *     ]
+     *
+     * Нужны на карточке континента: рамка показывает материк целиком, а
+     * где именно какая страна — видно только по точкам. Флагзик в
+     * маркере узнаётся быстрее подписи, поэтому `flag` важнее `label`.
+     *
+     * Пустой массив — карта без точек (формы стран, регионов, городов).
+     */
+    public $markers = [];
+
+    /**
+     * @var bool инлайнить флаги в маркерах
+     *
+     * У континента их до 58, и каждый флаг — около 6 КБ: инлайн даёт
+     * лишние 350 КБ HTML. Поэтому по умолчанию — ссылкой на
+     * `/geo/flag/{code}`, браузер кеширует на месяц.
+     */
+    public $inlineMarkerFlags = false;
+
+    /**
      * @var int высота карты, пиксели
      *
      * 460 — компромисс: при кадре 900×460 объект вписывается по высоте,
@@ -147,9 +176,46 @@ class GeoMap extends Widget
         // материка без координат маркер не ставит — иначе точка в океане
         $marker = $this->marker();
 
-        $this->registerAssets($center, $bounds, $marker);
+        $markers = $this->prepareMarkers();
+
+        $this->registerAssets($center, $bounds, $marker, $markers);
 
         return $this->renderCanvas($bounds, $marker);
+    }
+
+    /**
+     * Точки для карты: координаты, подпись, флаг, ссылка.
+     *
+     * Всё, что нужно скрипту, готовится здесь: DOM-элементы маркеров тоже
+     * собираются на сервере (см. [[renderCanvas]]) — так подсказка и
+     * флаг работают без JS, а скрипту остаётся только расставить готовые
+     * узлы по координатам.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function prepareMarkers()
+    {
+        $markers = [];
+
+        foreach ($this->markers as $marker) {
+            if (!isset($marker['lat'], $marker['lng'])) {
+                continue;
+            }
+
+            if (!is_numeric($marker['lat']) || !is_numeric($marker['lng'])) {
+                continue;
+            }
+
+            $markers[] = [
+                'lat' => (float) $marker['lat'],
+                'lng' => (float) $marker['lng'],
+                'label' => isset($marker['label']) ? (string) $marker['label'] : '',
+                'flag' => isset($marker['flag']) ? (string) $marker['flag'] : '',
+                'url' => isset($marker['url']) ? (string) $marker['url'] : '',
+            ];
+        }
+
+        return $markers;
     }
 
     /**
@@ -229,7 +295,7 @@ class GeoMap extends Widget
     {
         $height = (int) $this->height;
 
-        $map = Html::tag('div', '', [
+        $map = Html::tag('div', $this->renderMarkers(), [
             'id' => $this->id . '-canvas',
             'class' => 'geo-map rounded border',
             'style' => "height:{$height}px",
@@ -289,15 +355,74 @@ class GeoMap extends Widget
     }
 
     /**
+     * Разметка точек: кружок с флагом внутри, подсказка, ссылка.
+     *
+     * Маркеры собираются на сервере, а не скриптом: флаг — это `<img>`
+     * на `/geo/flag/{code}`, браузер кеширует его на месяц, и без JS
+     * точки всё равно видны. Скрипт только ставит каждый готовый узел в
+     * нужную точку кадра и поднимает z-index по широте: нижние маркеры
+     * поверх верхних, как на настоящей карте.
+     *
+     * @return string
+     */
+    protected function renderMarkers()
+    {
+        if ($this->markers === []) {
+            return '';
+        }
+
+        $layer = Html::beginTag('div', ['class' => 'geo-map-pins']);
+
+        foreach ($this->prepareMarkers() as $marker) {
+            $label = $marker['label'];
+
+            // флаг — ссылкой: инлайн 58 флагов дал бы сотни килобайт HTML
+            $flag = '';
+
+            if ($marker['flag'] !== '' && preg_match('/^[A-Za-z]{2}$/', $marker['flag'])) {
+                $flag = Html::img(Flag::url($marker['flag']), [
+                    'class' => 'geo-map-pin-flag',
+                    'alt' => '',
+                    'loading' => 'lazy',
+                ]);
+            }
+
+            $content = Html::tag('span', $flag, ['class' => 'geo-map-pin-body']);
+
+            if ($marker['url'] !== '') {
+                $content = Html::a($content, $marker['url'], [
+                    'class' => 'geo-map-pin-link',
+                    'title' => $label,
+                    // ссылка ведёт на страницу страны: Pjax-перехода
+                    // здесь нет, а карта грузится обычным запросом
+                    'data-pjax' => '0',
+                ]);
+            }
+
+            $layer .= Html::tag('div', $content, [
+                'class' => 'geo-map-pin',
+                'data-lat' => $marker['lat'],
+                'data-lng' => $marker['lng'],
+                'title' => $label,
+            ]);
+        }
+
+        $layer .= Html::endTag('div');
+
+        return $layer;
+    }
+
+    /**
      * Подключить разметку и данные для скрипта.
      *
      * @param array      $center
      * @param array|null $bounds
      * @param array|null $marker
+     * @param array      $markers
      *
      * @return void
      */
-    protected function registerAssets($center, $bounds, $marker)
+    protected function registerAssets($center, $bounds, $marker, array $markers = [])
     {
         $view = $this->getView();
 
@@ -320,6 +445,11 @@ class GeoMap extends Widget
             'latitude' => $this->latitudeInputId !== null ? $this->latitudeInputId : $this->id . '-latitude',
             'longitude' => $this->longitudeInputId !== null ? $this->longitudeInputId : $this->id . '-longitude',
             'zoom' => $bounds !== null ? null : ($marker !== null ? 13 : 4),
+            // точки уже в разметке: скрипту нужны только их координаты,
+            // в том же порядке
+            'pins' => $markers !== [] ? array_map(function ($item) {
+                return [$item['lat'], $item['lng']];
+            }, $markers) : [],
         ];
 
         $view->registerJs(

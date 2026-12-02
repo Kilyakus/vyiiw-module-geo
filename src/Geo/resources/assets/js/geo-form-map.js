@@ -56,6 +56,13 @@
         this.position = null;
         this.drag = null;
 
+        /*
+         * Точки стран с флагами. Разметку собирает сервер (Widget\GeoMap),
+         * скрипту остаётся расставить узлы по координатам — так подсказки
+         * и флаги видны даже без JS.
+         */
+        this.pins = this.container.querySelectorAll('.geo-map-pin');
+
         this.buildControls();
         this.bind();
 
@@ -84,7 +91,15 @@
              * Показать страну без узкой окраины за меридианом полезнее,
              * чем показать мир вместо страны.
              */
-            if (east - west > 340 && east > 0 && west < 0) {
+            /*
+             * Океания: рамка может прийти «через 180°», с east > 180
+             * (Самоа −172° переносится в +188°). Тогда кадр считаем в
+             * тех же сдвинутых координатах, а центральный меридиан
+             * потом возвращаем в −180..180.
+             */
+            var shifted = east > 180;
+
+            if (!shifted && east - west > 340 && east > 0 && west < 0) {
                 var anchor = this.options.marker || this.options.center || [0, 0];
 
                 if (anchor[1] < 0) {
@@ -118,7 +133,15 @@
                 this.zoom = Math.max(1, Math.min(18, zoom));
 
                 var center = unproject((min.x + max.x) / 2, (min.y + max.y) / 2, 0);
-                this.center = [center.lat, center.lng];
+                var centerLng = center.lng;
+
+                // сдвинутый кадр: возвращаем долготу в −180..180
+                if (shifted) {
+                    while (centerLng > 180) { centerLng -= 360; }
+                    while (centerLng < -180) { centerLng += 360; }
+                }
+
+                this.center = [center.lat, centerLng];
 
                 /*
                  * Если после floor объект занимает меньше 60% кадра,
@@ -370,6 +393,127 @@
             this.markerLayer.style.left = (point.x - left) + 'px';
             this.markerLayer.style.top = (point.y - top) + 'px';
         }
+
+        this.renderPins(left, top);
+    };
+
+    /**
+     * Расставить точки стран по кадру.
+     *
+     * Маркеры за пределами кадра не прячем через display: узел остаётся в
+     * разметке (и в поиске по странице), просто уезжает за край — так же
+     * ведёт себя настоящая карта. Видимость считаем только для z-index:
+     * южные маркеры рисуются поверх северных, иначе флажок с юга
+     * перекрывается соседом сверху.
+     */
+    FormMap.prototype.renderPins = function (left, top) {
+        if (!this.pins.length) {
+            return;
+        }
+
+        var height = this.container.clientHeight;
+        var placed = [];
+
+        for (var i = 0; i < this.pins.length; i++) {
+            var pin = this.pins[i];
+            var lat = parseFloat(pin.getAttribute('data-lat'));
+            var lng = parseFloat(pin.getAttribute('data-lng'));
+
+            if (!isFinite(lat) || !isFinite(lng)) {
+                continue;
+            }
+
+            var point = project(lat, this.wrapLng(lng), this.zoom);
+            var x = point.x - left;
+            var y = point.y - top;
+
+            /*
+             * Расталкивание. У Европы полсотни столиц на 900 px кадра —
+             * маркеры слипаются в пятно, и флаг не разобрать. Сдвигаем
+             * не больше чем на полмаркера по спирали и только если
+             * место занято. Точка остаётся в пределах своего «пятачка»,
+             * поэтому ложной географии не появляется.
+             */
+            var settled = this.settle(x, y, placed);
+
+            placed.push(settled);
+
+            pin.style.left = settled.x + 'px';
+            pin.style.top = settled.y + 'px';
+            pin.style.zIndex = Math.round(Math.max(0, Math.min(1000, height + settled.y)));
+        }
+    };
+
+    /**
+     * Долгота в окне ±180° вокруг центра кадра.
+     *
+     * Океания живёт по обе стороны 180-го меридиана: Самоа на −172°,
+     * Фиджи на +178°. При сдвинутом кадре (center 180+) западные точки
+     * нужно переносить на +360, иначе они уезжают за левый край.
+     *
+     * @param {number} lng
+     *
+     * @return {number}
+     */
+    FormMap.prototype.wrapLng = function (lng) {
+        var center = this.center ? this.center[1] : 0;
+
+        while (lng - center > 180) { lng -= 360; }
+        while (center - lng > 180) { lng += 360; }
+
+        return lng;
+    };
+
+    /**
+     * Отодвинуть маркер от занятых мест.
+     *
+     * Спираль Архимеда: восемь шагов по кругу, радиус растёт. Полный
+     * перебор занятых точек тут дешевле любой умной структуры — их
+     * меньше сотни.
+     *
+     * @param {number} x
+     * @param {number} y
+     * @param {Array}  taken уже расставленные
+     *
+     * @return {{x: number, y: number}}
+     */
+    FormMap.prototype.settle = function (x, y, taken) {
+        var MIN = 22;      // минимальная дистанция между центрами, px
+        var STEP = 7;      // шаг спирали
+        var LIMIT = 40;    // дальше не отодвигаем: это уже другая точка
+
+        function clash(px, py) {
+            for (var i = 0; i < taken.length; i++) {
+                var dx = taken[i].x - px;
+                var dy = taken[i].y - py;
+
+                if (dx * dx + dy * dy < MIN * MIN) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (!clash(x, y)) {
+            return { x: x, y: y };
+        }
+
+        for (var radius = STEP; radius <= LIMIT; radius += STEP) {
+            var steps = 4 + radius;
+
+            for (var k = 0; k < steps; k++) {
+                var angle = (2 * Math.PI * k) / steps;
+                var px = x + radius * Math.cos(angle);
+                var py = y + radius * Math.sin(angle);
+
+                if (!clash(px, py)) {
+                    return { x: px, y: py };
+                }
+            }
+        }
+
+        return { x: x, y: y };
     };
 
     FormMap.prototype.invalidate = function () {
